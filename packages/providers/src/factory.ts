@@ -1,0 +1,78 @@
+/**
+ * Фабрика провайдеров. При MOCK_PROVIDERS=true всё — заглушки (ТЗ 11).
+ * Иначе выбирается реальная реализация по переменным окружения.
+ */
+import { Platform } from '@content-move/shared';
+import {
+  MockDiscoveryProvider,
+  MockDownloader,
+  MockDubProvider,
+  MockLlmProvider,
+  MockPublisher,
+  MockSttProvider,
+} from './mocks.js';
+import { ApifyTiktokDiscoveryProvider } from './real/discovery-tiktok.js';
+import { YoutubeDiscoveryProvider } from './real/discovery-youtube.js';
+import { YtDlpDownloader } from './real/download-ytdlp.js';
+import { ElevenLabsDubProvider, ElevenLabsSttProvider } from './real/elevenlabs.js';
+import { RealLlmProvider } from './real/llm.js';
+import { HeuristicLlmProvider } from './real/llm-heuristic.js';
+import { WhisperSttProvider } from './real/stt-whisper.js';
+import { PiperDubProvider } from './real/tts-piper.js';
+import { AggregatorPublisher, TiktokPublisher } from './real/publish-tiktok.js';
+import { YoutubePublisher } from './real/publish-youtube.js';
+import type {
+  DiscoveryProvider,
+  Downloader,
+  DubProvider,
+  LlmProvider,
+  Publisher,
+  SttProvider,
+} from './types.js';
+
+const isMock = (): boolean => process.env.MOCK_PROVIDERS === 'true';
+
+export function getDiscoveryProvider(platform: string): DiscoveryProvider {
+  if (isMock()) return new MockDiscoveryProvider();
+  // Бесплатный путь по умолчанию: TikTok-поиск через платный провайдер не
+  // используется — только ручное добавление по ссылке (resolveUrl).
+  if (platform === Platform.TIKTOK) {
+    return process.env.TIKTOK_DISCOVERY_PROVIDER === 'apify'
+      ? new ApifyTiktokDiscoveryProvider()
+      : new MockDiscoveryProvider(); // search() не вызывается, доступен resolveUrl
+  }
+  return new YoutubeDiscoveryProvider();
+}
+
+export function getDownloader(): Downloader {
+  return isMock() ? new MockDownloader() : new YtDlpDownloader();
+}
+
+export function getSttProvider(): SttProvider {
+  if (isMock()) return new MockSttProvider();
+  // Бесплатно по умолчанию — локальный Whisper. ElevenLabs Scribe — опционально.
+  return process.env.STT_PROVIDER === 'elevenlabs'
+    ? new ElevenLabsSttProvider()
+    : new WhisperSttProvider();
+}
+
+export function getLlmProvider(): LlmProvider {
+  if (isMock()) return new MockLlmProvider();
+  // Бесплатно по умолчанию — эвристика без внешних API.
+  const p = process.env.LLM_PROVIDER ?? 'heuristic';
+  return p === 'anthropic' || p === 'openai' ? new RealLlmProvider() : new HeuristicLlmProvider();
+}
+
+export function getDubProvider(): DubProvider {
+  if (isMock()) return new MockDubProvider();
+  // Бесплатно по умолчанию — локальный Piper (voiceover). ElevenLabs — опционально.
+  return process.env.DUB_PROVIDER === 'elevenlabs'
+    ? new ElevenLabsDubProvider()
+    : new PiperDubProvider();
+}
+
+export function getPublisher(platform: string): Publisher {
+  if (isMock()) return new MockPublisher(platform);
+  if (process.env.USE_AGGREGATOR === 'true') return new AggregatorPublisher(platform);
+  return platform === Platform.TIKTOK ? new TiktokPublisher() : new YoutubePublisher();
+}

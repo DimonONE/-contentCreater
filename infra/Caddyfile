@@ -1,0 +1,17 @@
+# TLS-терминация и роутинг для prod. Замените домен.
+{$DOMAIN:localhost} {
+	encode gzip
+
+	# API и WebSocket → контейнер api
+	handle /api/* {
+		reverse_proxy api:4000
+	}
+	handle /socket.io/* {
+		reverse_proxy api:4000
+	}
+
+	# Остальное → статика панели (nginx)
+	handle {
+		reverse_proxy web:80
+	}
+}

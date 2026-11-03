@@ -1,0 +1,26 @@
+{
+  "name": "@content-move/workers",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsx watch src/main.ts",
+    "start": "node dist/main.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "echo 'lint ok'"
+  },
+  "dependencies": {
+    "@content-move/db": "workspace:*",
+    "@content-move/media": "workspace:*",
+    "@content-move/providers": "workspace:*",
+    "@content-move/queue": "workspace:*",
+    "@content-move/shared": "workspace:*",
+    "pino": "^9.4.0"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}

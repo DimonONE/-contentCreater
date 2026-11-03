@@ -1,0 +1,44 @@
+# Единый образ для api / scheduler / workers на базе Node 22 + ffmpeg + yt-dlp.
+# Тип воркера задаётся переменной WORKER_TYPE, команда — в docker-compose.
+FROM node:22-bookworm-slim AS base
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ffmpeg python3 curl ca-certificates \
+    && curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp \
+    && chmod a+rx /usr/local/bin/yt-dlp \
+    && rm -rf /var/lib/apt/lists/*
+RUN corepack enable
+# Piper TTS (free local voiceover) + RU voice
+RUN curl -fsSL -o /tmp/piper.tar.gz https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz && tar xzf /tmp/piper.tar.gz -C /opt && mkdir -p /opt/piper-voices && curl -fsSL -o /opt/piper-voices/ru.onnx https://huggingface.co/rhasspy/piper-voices/resolve/main/ru/ru_RU/dmitri/medium/ru_RU-dmitri-medium.onnx && curl -fsSL -o /opt/piper-voices/ru.onnx.json https://huggingface.co/rhasspy/piper-voices/resolve/main/ru/ru_RU/dmitri/medium/ru_RU-dmitri-medium.onnx.json
+WORKDIR /app
+
+# Бесплатный локальный AI-стек (ТЗ п.4) для worker-analyze/worker-dub при
+# MOCK_PROVIDERS=false. Раскомментируйте для прод-образа воркеров:
+#   RUN pip3 install --break-system-packages faster-whisper
+#   # piper: скачать бинарь + голосовые модели .onnx в /opt/piper (см. docs/DECISIONS.md)
+# API и discovery/publish-воркерам эти инструменты не нужны.
+
+# ── Установка зависимостей (кэшируемый слой) ──
+FROM base AS deps
+COPY pnpm-workspace.yaml package.json pnpm-lock.yaml* ./
+COPY packages/shared/package.json packages/shared/
+COPY packages/db/package.json packages/db/
+COPY packages/queue/package.json packages/queue/
+COPY packages/media/package.json packages/media/
+COPY packages/providers/package.json packages/providers/
+COPY apps/api/package.json apps/api/
+COPY apps/scheduler/package.json apps/scheduler/
+COPY apps/workers/package.json apps/workers/
+RUN pnpm install --frozen-lockfile=false
+
+# ── Сборка ──
+FROM deps AS build
+COPY . .
+RUN pnpm install --frozen-lockfile=false \
+    && pnpm --filter @content-move/db generate \
+    && NODE_OPTIONS=--max-old-space-size=1024 pnpm --workspace-concurrency=1 --filter @content-move/shared --filter @content-move/db --filter @content-move/queue \
+            --filter @content-move/media --filter @content-move/providers \
+            --filter @content-move/api --filter @content-move/scheduler --filter @content-move/workers build
+
+ENV NODE_ENV=production
+# Команда задаётся в compose (api/scheduler/workers).
+CMD ["node", "apps/api/dist/main.js"]

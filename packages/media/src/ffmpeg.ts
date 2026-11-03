@@ -1,0 +1,191 @@
+/**
+ * Обёртки ffmpeg/ffprobe (ТЗ 6.2, 6.4). Прогресс читается из `-progress pipe:1`.
+ *
+ * При MOCK_PROVIDERS=true (или отсутствии ffmpeg) операции создают
+ * placeholder-файлы и синтетические метаданные, чтобы полный прогон пайплайна
+ * проходил в CI без реальных медиа.
+ */
+import { spawn } from 'node:child_process';
+import { mkdir, stat, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import type { CropMode, MediaInfo } from '@content-move/shared';
+
+const FFMPEG = process.env.FFMPEG_PATH ?? 'ffmpeg';
+const FFPROBE = process.env.FFPROBE_PATH ?? 'ffprobe';
+const MOCK = process.env.MOCK_PROVIDERS === 'true';
+
+export type ProgressCb = (percent: number) => void;
+
+async function ensureDir(p: string): Promise<void> {
+  await mkdir(dirname(p), { recursive: true });
+}
+
+async function placeholder(path: string, note: string): Promise<void> {
+  await ensureDir(path);
+  await writeFile(path, `MOCK ${note} ${new Date().toISOString()}`);
+}
+
+/** Запуск ffmpeg с парсингом -progress; totalMs нужен для расчёта процента. */
+function runFfmpeg(args: string[], totalMs: number, onProgress?: ProgressCb): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(FFMPEG, ['-hide_banner', '-nostats', '-progress', 'pipe:1', '-y', ...args]);
+    let stderr = '';
+    proc.stdout.on('data', (buf: Buffer) => {
+      const text = buf.toString();
+      const m = /out_time_ms=(\d+)/.exec(text);
+      if (m && totalMs > 0 && onProgress) {
+        const pct = Math.min(99, Math.round((Number(m[1]) / 1000 / totalMs) * 100));
+        onProgress(pct);
+      }
+    });
+    proc.stderr.on('data', (b: Buffer) => (stderr += b.toString()));
+    proc.on('error', reject);
+    proc.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg ${code}: ${stderr.slice(-500)}`))));
+  });
+}
+
+export async function probe(path: string): Promise<MediaInfo> {
+  if (MOCK) {
+    return { durationS: 600, width: 1920, height: 1080, fps: 30, hasAudio: true };
+  }
+  return new Promise((resolve, reject) => {
+    const proc = spawn(FFPROBE, [
+      '-v', 'quiet', '-print_format', 'json', '-show_format', '-show_streams', path,
+    ]);
+    let out = '';
+    proc.stdout.on('data', (b: Buffer) => (out += b.toString()));
+    proc.on('error', reject);
+    proc.on('close', () => {
+      try {
+        const json = JSON.parse(out);
+        const v = json.streams.find((s: { codec_type: string }) => s.codec_type === 'video');
+        const a = json.streams.find((s: { codec_type: string }) => s.codec_type === 'audio');
+        const [num = 30, den = 1] = String(v?.r_frame_rate ?? '30/1').split('/').map(Number);
+        resolve({
+          durationS: Number(json.format?.duration ?? 0),
+          width: v?.width ?? 0,
+          height: v?.height ?? 0,
+          fps: den ? num / den : 30,
+          hasAudio: Boolean(a),
+        });
+      } catch (e) {
+        reject(e);
+      }
+    });
+  });
+}
+
+/** Извлечь аудио 16кГц моно (для STT): ffmpeg -i in -vn -ac 1 -ar 16000 out.wav */
+export async function extractAudio(input: string, output: string): Promise<void> {
+  if (MOCK) return placeholder(output, 'audio.wav');
+  await ensureDir(output);
+  await runFfmpeg(['-i', input, '-vn', '-ac', '1', '-ar', '16000', output], 0);
+}
+
+const cropFilter: Record<CropMode, string> = {
+  center_crop:
+    "crop='min(iw,ih*9/16)':'min(ih,iw*16/9)',scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920",
+  blur_fill:
+    'split[a][b];[b]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=20[bg];' +
+    '[a]scale=1080:1920:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2',
+  fit_letterbox:
+    'scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black',
+};
+
+/** Проход 1 (clip.cut): точная нарезка с перекодированием + кадрирование 9:16. */
+export async function cutAndCrop(params: {
+  input: string;
+  startMs: number;
+  endMs: number;
+  cropMode: CropMode;
+  outVideo: string;
+  outAudio: string;
+  onProgress?: ProgressCb;
+}): Promise<void> {
+  const durMs = params.endMs - params.startMs;
+  if (MOCK) {
+    await placeholder(params.outVideo, 'raw.mp4');
+    await placeholder(params.outAudio, 'raw.wav');
+    params.onProgress?.(100);
+    return;
+  }
+  await ensureDir(params.outVideo);
+  const ss = (params.startMs / 1000).toFixed(3);
+  const t = (durMs / 1000).toFixed(3);
+  // -ss после -i для точной нарезки (ТЗ 6.4).
+  await runFfmpeg(
+    [
+      '-i', params.input, '-ss', ss, '-t', t,
+      '-vf', cropFilter[params.cropMode],
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-r', '30',
+      '-an', params.outVideo,
+    ],
+    durMs,
+    params.onProgress,
+  );
+  await runFfmpeg(['-i', params.input, '-ss', ss, '-t', t, '-vn', '-ac', '2', params.outAudio], durMs);
+}
+
+export interface RenderParams {
+  rawVideo: string;
+  dubAudio: string;        // озвученная / оригинальная дорожка
+  subtitlesPath?: string;  // ASS
+  hookText?: string;
+  logoPath?: string | null;
+  outFinal: string;
+  outThumbnail: string;
+  durationMs: number;
+  onProgress?: ProgressCb;
+}
+
+/** Проход 2 (render): сведение с дорожкой, субтитры, хук-текст, loudnorm, превью. */
+export async function render(params: RenderParams): Promise<void> {
+  if (MOCK) {
+    await placeholder(params.outFinal, 'final.mp4');
+    await placeholder(params.outThumbnail, 'thumb.jpg');
+    params.onProgress?.(100);
+    return;
+  }
+  await ensureDir(params.outFinal);
+  const filters: string[] = [];
+  if (params.subtitlesPath) filters.push(`subtitles='${params.subtitlesPath.replace(/\\/g, '/')}'`);
+  if (params.hookText) {
+    const safe = params.hookText.replace(/:/g, '\\:').replace(/'/g, "’");
+    // drawtext использует fontconfig по умолчанию; на системах без него (напр. Windows)
+    // это приводит к падению. Передаём явный fontfile через DRAWTEXT_FONT.
+    const font = process.env.DRAWTEXT_FONT;
+    const fontArg = font
+      ? `fontfile='${font.replace(/\\/g, '/').replace(/:/g, '\\:')}':`
+      : '';
+    filters.push(
+      `drawtext=${fontArg}text='${safe}':fontsize=64:fontcolor=white:borderw=4:bordercolor=black:` +
+        `x=(w-text_w)/2:y=120:enable='lt(t,3)'`,
+    );
+  }
+  const vf = filters.length ? ['-vf', filters.join(',')] : [];
+  await runFfmpeg(
+    [
+      '-i', params.rawVideo, '-i', params.dubAudio,
+      ...vf,
+      '-map', '0:v:0', '-map', '1:a:0',
+      '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11',
+      '-c:v', 'libx264', '-profile:v', 'high', '-preset', 'veryfast', '-crf', '20', '-r', '30',
+      '-pix_fmt', 'yuv420p',
+      '-c:a', 'aac', '-ar', '48000', '-b:a', '192k',
+      '-movflags', '+faststart',
+      params.outFinal,
+    ],
+    params.durationMs,
+    params.onProgress,
+  );
+  await runFfmpeg(['-i', params.outFinal, '-ss', '0', '-frames:v', '1', params.outThumbnail], 0);
+}
+
+export async function fileExists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "//": "Топология также создаётся идемпотентно кодом (assertTopology). Этот файл — для импорта через RabbitMQ Management, если нужно предсоздать до старта сервисов.",
+  "vhosts": [{ "name": "/" }],
+  "exchanges": [
+    { "name": "pipeline", "vhost": "/", "type": "topic", "durable": true },
+    { "name": "pipeline.dlx", "vhost": "/", "type": "topic", "durable": true },
+    { "name": "pipeline.retry.30s", "vhost": "/", "type": "topic", "durable": true },
+    { "name": "pipeline.retry.2m", "vhost": "/", "type": "topic", "durable": true },
+    { "name": "pipeline.retry.10m", "vhost": "/", "type": "topic", "durable": true }
+  ],
+  "queues": [
+    { "name": "discovery.run", "vhost": "/", "durable": true, "arguments": { "x-queue-type": "quorum" } },
+    { "name": "source.download", "vhost": "/", "durable": true, "arguments": { "x-queue-type": "quorum" } },
+    { "name": "source.analyze", "vhost": "/", "durable": true, "arguments": { "x-queue-type": "quorum" } },
+    { "name": "clip.cut", "vhost": "/", "durable": true, "arguments": { "x-queue-type": "quorum" } },
+    { "name": "clip.dub", "vhost": "/", "durable": true, "arguments": { "x-queue-type": "quorum" } },
+    { "name": "clip.dub.poll", "vhost": "/", "durable": true, "arguments": { "x-queue-type": "quorum" } },
+    { "name": "clip.render", "vhost": "/", "durable": true, "arguments": { "x-queue-type": "quorum" } },
+    { "name": "publish.youtube", "vhost": "/", "durable": true, "arguments": { "x-queue-type": "quorum" } },
+    { "name": "publish.tiktok", "vhost": "/", "durable": true, "arguments": { "x-queue-type": "quorum" } },
+    { "name": "publish.poll", "vhost": "/", "durable": true, "arguments": { "x-queue-type": "quorum" } },
+    { "name": "stats.collect", "vhost": "/", "durable": true, "arguments": { "x-queue-type": "quorum" } },
+    { "name": "retry.30s", "vhost": "/", "durable": true, "arguments": { "x-queue-type": "quorum", "x-message-ttl": 30000, "x-dead-letter-exchange": "pipeline" } },
+    { "name": "retry.2m", "vhost": "/", "durable": true, "arguments": { "x-queue-type": "quorum", "x-message-ttl": 120000, "x-dead-letter-exchange": "pipeline" } },
+    { "name": "retry.10m", "vhost": "/", "durable": true, "arguments": { "x-queue-type": "quorum", "x-message-ttl": 600000, "x-dead-letter-exchange": "pipeline" } },
+    { "name": "pipeline.dead", "vhost": "/", "durable": true, "arguments": { "x-queue-type": "quorum" } }
+  ],
+  "bindings": [
+    { "source": "pipeline", "vhost": "/", "destination": "discovery.run", "destination_type": "queue", "routing_key": "discovery.run" },
+    { "source": "pipeline", "vhost": "/", "destination": "source.download", "destination_type": "queue", "routing_key": "source.download" },
+    { "source": "pipeline", "vhost": "/", "destination": "source.analyze", "destination_type": "queue", "routing_key": "source.analyze" },
+    { "source": "pipeline", "vhost": "/", "destination": "clip.cut", "destination_type": "queue", "routing_key": "clip.cut" },
+    { "source": "pipeline", "vhost": "/", "destination": "clip.dub", "destination_type": "queue", "routing_key": "clip.dub" },
+    { "source": "pipeline", "vhost": "/", "destination": "clip.dub.poll", "destination_type": "queue", "routing_key": "clip.dub.poll" },
+    { "source": "pipeline", "vhost": "/", "destination": "clip.render", "destination_type": "queue", "routing_key": "clip.render" },
+    { "source": "pipeline", "vhost": "/", "destination": "publish.youtube", "destination_type": "queue", "routing_key": "publish.youtube" },
+    { "source": "pipeline", "vhost": "/", "destination": "publish.tiktok", "destination_type": "queue", "routing_key": "publish.tiktok" },
+    { "source": "pipeline", "vhost": "/", "destination": "publish.poll", "destination_type": "queue", "routing_key": "publish.poll" },
+    { "source": "pipeline", "vhost": "/", "destination": "stats.collect", "destination_type": "queue", "routing_key": "stats.collect" },
+    { "source": "pipeline.retry.30s", "vhost": "/", "destination": "retry.30s", "destination_type": "queue", "routing_key": "#" },
+    { "source": "pipeline.retry.2m", "vhost": "/", "destination": "retry.2m", "destination_type": "queue", "routing_key": "#" },
+    { "source": "pipeline.retry.10m", "vhost": "/", "destination": "retry.10m", "destination_type": "queue", "routing_key": "#" },
+    { "source": "pipeline.dlx", "vhost": "/", "destination": "pipeline.dead", "destination_type": "queue", "routing_key": "#" }
+  ]
+}

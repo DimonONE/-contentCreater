@@ -1,0 +1,323 @@
+// Модель данных Content Move (ТЗ 8). 11 таблиц.
+// Все id — UUID, времена — timestamptz UTC, статусы — Postgres enum.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ──────────────────────────────────────────────────────────────────
+enum Platform {
+  YOUTUBE
+  TIKTOK
+}
+
+enum RightsStatus {
+  UNKNOWN
+  OWN
+  LICENSED
+  CREATIVE_COMMONS
+  AUTHOR_PERMISSION
+  REJECTED
+}
+
+enum SourceStatus {
+  DISCOVERED
+  APPROVED
+  REJECTED
+  DOWNLOADING
+  DOWNLOADED
+  TRANSCRIBING
+  ANALYZING
+  CLIPS_PROPOSED
+  FAILED
+}
+
+enum ClipStatus {
+  PROPOSED
+  APPROVED
+  DISCARDED
+  CUTTING
+  DUBBING
+  RENDERING
+  READY
+  FAILED
+}
+
+enum ClipVariantStatus {
+  PENDING
+  DUBBING
+  RENDERING
+  READY
+  FAILED
+}
+
+enum PublicationStatus {
+  DRAFT
+  SCHEDULED
+  QUEUED
+  UPLOADING
+  PROCESSING
+  PUBLISHED
+  FAILED
+  CANCELLED
+}
+
+enum DubMode {
+  dubbing
+  voiceover
+}
+
+enum CropMode {
+  center_crop
+  blur_fill
+  fit_letterbox
+}
+
+enum AccountStatus {
+  ACTIVE
+  EXPIRED
+  REVOKED
+}
+
+enum AuditMode {
+  PRIVATE_ONLY
+  PUBLIC
+}
+
+enum Privacy {
+  PUBLIC
+  PRIVATE
+  UNLISTED
+}
+
+enum JobStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  FAILED
+}
+
+// ─── Таблицы ──────────────────────────────────────────────────────────────
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@map("users")
+}
+
+model PlatformAccount {
+  id             String        @id @default(uuid())
+  platform       Platform
+  language       String // ru | en
+  displayName    String        @map("display_name")
+  externalId     String        @map("external_id")
+  accessTokenEnc String?       @map("access_token_enc")
+  refreshTokenEnc String?      @map("refresh_token_enc")
+  expiresAt      DateTime?     @map("expires_at")
+  scopes         String[]
+  timezone       String        @default("UTC")
+  status         AccountStatus @default(ACTIVE)
+  auditMode      AuditMode     @default(PRIVATE_ONLY) @map("audit_mode")
+  createdAt      DateTime      @default(now()) @map("created_at")
+
+  publications Publication[]
+
+  @@unique([platform, externalId])
+  @@map("platform_accounts")
+}
+
+model DiscoveryRule {
+  id            String   @id @default(uuid())
+  name          String
+  platform      Platform
+  keywords      String[]
+  region        String   @default("US")
+  language      String   @default("en")
+  minViews      Int      @default(10000000) @map("min_views")
+  maxAgeDays    Int      @default(365) @map("max_age_days")
+  minDurationS  Int      @default(60) @map("min_duration_s")
+  maxDurationS  Int      @default(3600) @map("max_duration_s")
+  licenseFilter String   @default("any") @map("license_filter")
+  cron          String   @default("0 */6 * * *")
+  autoApprove   Boolean  @default(false) @map("auto_approve")
+  enabled       Boolean  @default(true)
+  lastRunAt     DateTime? @map("last_run_at")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  sources SourceVideo[]
+
+  @@map("discovery_rules")
+}
+
+model SourceVideo {
+  id           String       @id @default(uuid())
+  platform     Platform
+  externalId   String       @map("external_id")
+  url          String
+  title        String
+  channelName  String       @map("channel_name")
+  channelId    String       @map("channel_id")
+  views        BigInt       @default(0)
+  likes        BigInt       @default(0)
+  comments     BigInt       @default(0)
+  durationS    Int          @map("duration_s")
+  publishedAt  DateTime?    @map("published_at")
+  score        Float        @default(0)
+  rightsStatus RightsStatus @default(UNKNOWN) @map("rights_status")
+  rightsNote   String?      @map("rights_note")
+  rightsProofKey String?    @map("rights_proof_key")
+  status       SourceStatus @default(DISCOVERED)
+  originalKey  String?      @map("original_key")
+  hasSpeech    Boolean      @default(true) @map("has_speech")
+  ruleId       String?      @map("rule_id")
+  errorCode    String?      @map("error_code")
+  errorMessage String?      @map("error_message")
+  createdAt    DateTime     @default(now()) @map("created_at")
+  updatedAt    DateTime     @updatedAt @map("updated_at")
+
+  rule        DiscoveryRule? @relation(fields: [ruleId], references: [id])
+  transcript  Transcript?
+  clips       Clip[]
+
+  @@unique([platform, externalId])
+  @@index([status])
+  @@index([score])
+  @@map("source_videos")
+}
+
+model Transcript {
+  id            String   @id @default(uuid())
+  sourceVideoId String   @unique @map("source_video_id")
+  language      String
+  provider      String
+  segments      Json // { segments, words, speakers }
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  source SourceVideo @relation(fields: [sourceVideoId], references: [id], onDelete: Cascade)
+
+  @@map("transcripts")
+}
+
+model Clip {
+  id            String     @id @default(uuid())
+  sourceVideoId String     @map("source_video_id")
+  startMs       Int        @map("start_ms")
+  endMs         Int        @map("end_ms")
+  title         String
+  hookText      String     @map("hook_text")
+  aiScore       Float      @default(0) @map("ai_score")
+  aiReason      String?    @map("ai_reason")
+  status        ClipStatus @default(PROPOSED)
+  rawKey        String?    @map("raw_key")
+  rawAudioKey   String?    @map("raw_audio_key")
+  cropMode      CropMode   @default(blur_fill) @map("crop_mode")
+  createdAt     DateTime   @default(now()) @map("created_at")
+  updatedAt     DateTime   @updatedAt @map("updated_at")
+
+  source   SourceVideo   @relation(fields: [sourceVideoId], references: [id], onDelete: Cascade)
+  variants ClipVariant[]
+
+  @@index([sourceVideoId])
+  @@index([status])
+  @@map("clips")
+}
+
+model ClipVariant {
+  id            String            @id @default(uuid())
+  clipId        String            @map("clip_id")
+  lang          String // ru | en
+  dubMode       DubMode           @default(dubbing) @map("dub_mode")
+  providerJobId String?           @map("provider_job_id")
+  dubAudioKey   String?           @map("dub_audio_key")
+  subtitlesKey  String?           @map("subtitles_key")
+  finalKey      String?           @map("final_key")
+  thumbnailKey  String?           @map("thumbnail_key")
+  status        ClipVariantStatus @default(PENDING)
+  costUnits     Float             @default(0) @map("cost_units")
+  // Хэш границ для кэша озвучки (clip_id, lang, mode, hash(границ)).
+  boundsHash    String?           @map("bounds_hash")
+  createdAt     DateTime          @default(now()) @map("created_at")
+  updatedAt     DateTime          @updatedAt @map("updated_at")
+
+  clip         Clip          @relation(fields: [clipId], references: [id], onDelete: Cascade)
+  publications Publication[]
+
+  @@unique([clipId, lang])
+  @@map("clip_variants")
+}
+
+model Publication {
+  id               String            @id @default(uuid())
+  clipVariantId    String            @map("clip_variant_id")
+  platformAccountId String           @map("platform_account_id")
+  scheduledAt      DateTime?         @map("scheduled_at")
+  status           PublicationStatus @default(DRAFT)
+  title            String
+  description      String
+  hashtags         String[]
+  privacy          Privacy           @default(PRIVATE)
+  externalPostId   String?           @map("external_post_id")
+  externalUrl      String?           @map("external_url")
+  attempt          Int               @default(0)
+  publishedAt      DateTime?         @map("published_at")
+  errorCode        String?           @map("error_code")
+  errorMessage     String?           @map("error_message")
+  stats            Json?
+  createdAt        DateTime          @default(now()) @map("created_at")
+  updatedAt        DateTime          @updatedAt @map("updated_at")
+
+  variant ClipVariant     @relation(fields: [clipVariantId], references: [id], onDelete: Cascade)
+  account PlatformAccount @relation(fields: [platformAccountId], references: [id])
+
+  @@unique([clipVariantId, platformAccountId])
+  @@index([status, scheduledAt])
+  @@map("publications")
+}
+
+model Job {
+  id         String    @id @default(uuid())
+  type       String
+  entityType String    @map("entity_type")
+  entityId   String    @map("entity_id")
+  status     JobStatus @default(QUEUED)
+  attempt    Int       @default(0)
+  workerId   String?   @map("worker_id")
+  traceId    String?   @map("trace_id")
+  startedAt  DateTime? @map("started_at")
+  finishedAt DateTime? @map("finished_at")
+  durationMs Int?      @map("duration_ms")
+  progress   Int       @default(0)
+  error      String?
+  log        Json?
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  @@index([entityType, entityId])
+  @@index([status])
+  @@map("jobs")
+}
+
+model Outbox {
+  id         String    @id @default(uuid())
+  routingKey String    @map("routing_key")
+  payload    Json
+  createdAt  DateTime  @default(now()) @map("created_at")
+  sentAt     DateTime? @map("sent_at")
+
+  @@index([sentAt])
+  @@map("outbox")
+}
+
+model Setting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("settings")
+}

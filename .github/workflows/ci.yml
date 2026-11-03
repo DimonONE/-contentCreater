@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 9 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile=false
+      - run: pnpm --filter @content-move/db generate
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test:unit
+
+  e2e:
+    runs-on: ubuntu-latest
+    needs: build-test
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: contentmove, POSTGRES_PASSWORD: contentmove, POSTGRES_DB: contentmove }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U contentmove" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 10
+      rabbitmq:
+        image: rabbitmq:3.13-management-alpine
+        env: { RABBITMQ_DEFAULT_USER: contentmove, RABBITMQ_DEFAULT_PASS: contentmove }
+        ports: ["5672:5672", "15672:15672"]
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping" --health-interval 10s --health-timeout 10s --health-retries 10
+    env:
+      MOCK_PROVIDERS: "true"
+      DATABASE_URL: postgresql://contentmove:contentmove@localhost:5432/contentmove?schema=public
+      REDIS_URL: redis://localhost:6379
+      RABBITMQ_URL: amqp://contentmove:contentmove@localhost:5672
+      RABBITMQ_MGMT_URL: http://contentmove:contentmove@localhost:15672
+      S3_ENDPOINT: http://localhost:9000
+      S3_BUCKET: content-move
+      S3_ACCESS_KEY: minioadmin
+      S3_SECRET_KEY: minioadmin
+      S3_FORCE_PATH_STYLE: "true"
+      ENCRYPTION_KEY: "0000000000000000000000000000000000000000000000000000000000000000"
+      JWT_SECRET: "ci-secret"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 9 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile=false
+      - run: pnpm --filter @content-move/db generate
+      # Схема применяется отдельным шагом до запуска сервисов (ТЗ 11).
+      # В CI используем db push (миграции-файлы генерируются `prisma migrate dev` локально).
+      - run: pnpm --filter @content-move/db exec prisma db push --skip-generate
+      - run: pnpm build
+      # Полный прогон пайплайна с mock-провайдерами (S3-операции замоканы в MOCK).
+      - run: pnpm e2e
+
+  docker-build:
+    runs-on: ubuntu-latest
+    needs: build-test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build node image
+        run: docker build -f infra/Dockerfile.node -t content-move-node .
+      - name: Build web image
+        run: docker build -f infra/Dockerfile.web -t content-move-web .

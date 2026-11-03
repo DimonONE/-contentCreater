@@ -1,0 +1,20 @@
+# Не отправляем в build-контекст локальные артефакты — образ ставит зависимости
+# и собирается внутри. Иначе host node_modules (виндовые бинарники) перезапишут
+# установленные в образе и сломают рантайм.
+**/node_modules
+**/dist
+**/.turbo
+# Инкрементальные .tsbuildinfo лежат рядом с tsconfig (вне dist). Если занести
+# их с хоста в образ, tsc (composite) решит, что всё собрано, и не выпустит .js/.d.ts —
+# при этом сам dist исключён. Итог: пустой dist и нерезолвимый @content-move/shared.
+**/*.tsbuildinfo
+.git
+.github
+demo-output
+*.log
+*.local
+.env
+.env.*
+!.env.example
+infra/*.node
+scripts/make-demo-clip.ts

@@ -1,0 +1,27 @@
+const BASE = '/api/v1';
+
+async function req<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, {
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...(options.headers ?? {}) },
+    ...options,
+  });
+  if (res.status === 401) {
+    if (!location.pathname.startsWith('/login')) location.href = '/login';
+    throw new Error('unauthorized');
+  }
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || `HTTP ${res.status}`);
+  }
+  if (res.status === 204) return undefined as T;
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  get: <T>(path: string) => req<T>(path),
+  post: <T>(path: string, body?: unknown) => req<T>(path, { method: 'POST', body: body ? JSON.stringify(body) : undefined }),
+  patch: <T>(path: string, body?: unknown) => req<T>(path, { method: 'PATCH', body: body ? JSON.stringify(body) : undefined }),
+  put: <T>(path: string, body?: unknown) => req<T>(path, { method: 'PUT', body: body ? JSON.stringify(body) : undefined }),
+  del: <T>(path: string) => req<T>(path, { method: 'DELETE' }),
+};

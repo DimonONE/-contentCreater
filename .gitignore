@@ -1,0 +1,14 @@
+node_modules/
+dist/
+build/
+.turbo/
+.next/
+coverage/
+*.log
+.env
+.env.local
+.env.*.local
+tmp/
+*.tsbuildinfo
+packages/db/prisma/*.db
+.DS_Store
