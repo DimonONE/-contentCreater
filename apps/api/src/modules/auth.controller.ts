@@ -19,7 +19,8 @@ export class AuthController {
     const token = signToken({ sub: user.id, email: user.email });
     res.setCookie(AUTH_COOKIE, token, {
       httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
+      // secure: process.env.NODE_ENV === 'production', потом вернуть, когда будет https
+      secure: process.env.COOKIE_SECURE === 'true',
       sameSite: 'lax',
       path: '/',
       maxAge: 7 * 24 * 3600,
