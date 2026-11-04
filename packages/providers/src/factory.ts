@@ -1,6 +1,10 @@
 /**
  * Фабрика провайдеров. При MOCK_PROVIDERS=true всё — заглушки (ТЗ 11).
  * Иначе выбирается реальная реализация по переменным окружения.
+ *
+ * REAL_PLATFORMS=tiktok — платформа работает по-настоящему (поиск, загрузка,
+ * OAuth, публикация), даже если MOCK_PROVIDERS=true: так подключаем платформы
+ * по одной, не трогая остальные.
  */
 import { Platform } from '@content-move/shared';
 import {
@@ -11,8 +15,8 @@ import {
   MockPublisher,
   MockSttProvider,
 } from './mocks.js';
-import { ApifyTiktokDiscoveryProvider } from './real/discovery-tiktok.js';
-import { YoutubeDiscoveryProvider } from './real/discovery-youtube.js';
+import { ApifyTiktokDiscoveryProvider, TiktokManualDiscoveryProvider } from './real/discovery-tiktok.js';
+import { isDirectMediaUrl, YoutubeDiscoveryProvider } from './real/discovery-youtube.js';
 import { YtDlpDownloader } from './real/download-ytdlp.js';
 import { ElevenLabsDubProvider, ElevenLabsSttProvider } from './real/elevenlabs.js';
 import { RealLlmProvider } from './real/llm.js';
@@ -32,20 +36,33 @@ import type {
 
 const isMock = (): boolean => process.env.MOCK_PROVIDERS === 'true';
 
+const realPlatforms = (): string[] =>
+  (process.env.REAL_PLATFORMS ?? '')
+    .split(',')
+    .map((p) => p.trim().toUpperCase())
+    .filter(Boolean);
+
+/** Платформа на заглушках? false, если она в REAL_PLATFORMS или моков нет вовсе. */
+export function isMockPlatform(platform: string): boolean {
+  return isMock() && !realPlatforms().includes(platform.toUpperCase());
+}
+
 export function getDiscoveryProvider(platform: string): DiscoveryProvider {
-  if (isMock()) return new MockDiscoveryProvider();
+  if (isMockPlatform(platform)) return new MockDiscoveryProvider();
   // Бесплатный путь по умолчанию: TikTok-поиск через платный провайдер не
   // используется — только ручное добавление по ссылке (resolveUrl).
   if (platform === Platform.TIKTOK) {
     return process.env.TIKTOK_DISCOVERY_PROVIDER === 'apify'
       ? new ApifyTiktokDiscoveryProvider()
-      : new MockDiscoveryProvider(); // search() не вызывается, доступен resolveUrl
+      : new TiktokManualDiscoveryProvider();
   }
   return new YoutubeDiscoveryProvider();
 }
 
-export function getDownloader(): Downloader {
-  return isMock() ? new MockDownloader() : new YtDlpDownloader();
+/** Загрузчик: реальная платформа или прямая ссылка на файл (API не нужны) → yt-dlp. */
+export function getDownloader(platform: string, url = ''): Downloader {
+  if (isDirectMediaUrl(url)) return new YtDlpDownloader();
+  return isMockPlatform(platform) ? new MockDownloader() : new YtDlpDownloader();
 }
 
 export function getSttProvider(): SttProvider {
@@ -72,7 +89,7 @@ export function getDubProvider(): DubProvider {
 }
 
 export function getPublisher(platform: string): Publisher {
-  if (isMock()) return new MockPublisher(platform);
+  if (isMockPlatform(platform)) return new MockPublisher(platform);
   if (process.env.USE_AGGREGATOR === 'true') return new AggregatorPublisher(platform);
   return platform === Platform.TIKTOK ? new TiktokPublisher() : new YoutubePublisher();
 }

@@ -2,7 +2,7 @@ import { Body, Controller, Get, Post, Req, Res, UnauthorizedException } from '@n
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { prisma } from '@content-move/db';
 import { loginDto } from '@content-move/shared';
-import { AUTH_COOKIE, signToken, verifyPassword, verifyToken } from '../common/auth.js';
+import { AUTH_COOKIE, isOperatorEmail, signToken, verifyPassword, verifyToken } from '../common/auth.js';
 import { Public } from '../common/auth.guard.js';
 import { parseOrThrow } from '../common/zod.pipe.js';
 
@@ -10,17 +10,18 @@ import { parseOrThrow } from '../common/zod.pipe.js';
 export class AuthController {
   @Public()
   @Post('login')
-  async login(@Body() body: unknown, @Res({ passthrough: true }) res: FastifyReply) {
+  async login(@Body() body: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) res: FastifyReply) {
     const { email, password } = parseOrThrow(loginDto, body);
     const user = await prisma.user.findUnique({ where: { email } });
-    if (!user || !verifyPassword(password, user.passwordHash)) {
+    if (!user || !isOperatorEmail(user.email) || !verifyPassword(password, user.passwordHash)) {
       throw new UnauthorizedException('Неверный email или пароль');
     }
     const token = signToken({ sub: user.id, email: user.email });
     res.setCookie(AUTH_COOKIE, token, {
       httpOnly: true,
-      // secure: process.env.NODE_ENV === 'production', потом вернуть, когда будет https
-      secure: process.env.COOKIE_SECURE === 'true',
+      // Secure — когда клиент пришёл по HTTPS (ngrok/прокси, trustProxy читает
+      // X-Forwarded-Proto); вход по голому IP через HTTP продолжает работать.
+      secure: process.env.COOKIE_SECURE === 'true' || req.protocol === 'https',
       sameSite: 'lax',
       path: '/',
       maxAge: 7 * 24 * 3600,

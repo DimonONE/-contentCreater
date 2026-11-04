@@ -5,6 +5,47 @@
  */
 import { Platform, type CandidateVideo } from '@content-move/shared';
 import type { DiscoveryContext, DiscoveryProvider, DiscoveryRuleInput } from '../types.js';
+import { ytDlpInfo } from './download-ytdlp.js';
+
+/**
+ * Ручное добавление по ссылке: метаданные через yt-dlp (автор, просмотры, длительность) —
+ * бесплатно и без API. Короткие ссылки vm.tiktok.com yt-dlp разворачивает сам.
+ * Автор = username: по нему сопоставляем с белым списком.
+ */
+export async function resolveTiktokUrl(url: string): Promise<CandidateVideo | null> {
+  if (!/tiktok\.com\//i.test(url)) return null;
+  const info = await ytDlpInfo(url).catch(() => null);
+  if (!info?.id) return null;
+  const username = (info.uploader ?? '').replace(/^@/, '');
+  return {
+    platform: Platform.TIKTOK,
+    externalId: info.id,
+    url: info.webpage_url ?? url,
+    title: (info.title || info.description || 'TikTok video').slice(0, 100),
+    channelName: username || info.channel || 'unknown',
+    channelId: info.uploader_id || username || 'unknown',
+    views: info.view_count ?? 0,
+    likes: info.like_count ?? 0,
+    comments: info.comment_count ?? 0,
+    durationS: Math.round(info.duration ?? 0),
+    publishedAt: new Date((info.timestamp ?? Date.now() / 1000) * 1000).toISOString(),
+    isCreativeCommons: false,
+    hasSpeech: true,
+  };
+}
+
+/** Без провайдера данных: автопоиска нет, только добавление по ссылке. */
+export class TiktokManualDiscoveryProvider implements DiscoveryProvider {
+  readonly name = 'tiktok-manual';
+
+  async search(_rule: DiscoveryRuleInput, _ctx: DiscoveryContext): Promise<CandidateVideo[]> {
+    throw new Error('Поиск в TikTok не настроен: задайте TIKTOK_DISCOVERY_PROVIDER=apify и токен Apify или добавляйте видео по ссылке');
+  }
+
+  resolveUrl(url: string): Promise<CandidateVideo | null> {
+    return resolveTiktokUrl(url);
+  }
+}
 
 export class ApifyTiktokDiscoveryProvider implements DiscoveryProvider {
   readonly name = 'apify';
@@ -56,23 +97,7 @@ export class ApifyTiktokDiscoveryProvider implements DiscoveryProvider {
     }));
   }
 
-  async resolveUrl(url: string): Promise<CandidateVideo | null> {
-    const m = /video\/(\d+)/.exec(url);
-    if (!m) return null;
-    return {
-      platform: Platform.TIKTOK,
-      externalId: m[1]!,
-      url,
-      title: 'TikTok video',
-      channelName: 'unknown',
-      channelId: 'unknown',
-      views: 0,
-      likes: 0,
-      comments: 0,
-      durationS: 15,
-      publishedAt: new Date().toISOString(),
-      isCreativeCommons: false,
-      hasSpeech: true,
-    };
+  resolveUrl(url: string): Promise<CandidateVideo | null> {
+    return resolveTiktokUrl(url);
   }
 }

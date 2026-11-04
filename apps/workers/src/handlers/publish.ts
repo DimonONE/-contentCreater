@@ -4,7 +4,6 @@
  * права на источник не подтверждены. Метка ИИ-контента проставляется всегда
  * (озвучка/субтитры — синтетика).
  */
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { decryptToken, prisma, transition } from '@content-move/db';
 import { acquirePublishGuard, releasePublishGuard, type WorkerContext } from '@content-move/queue';
@@ -12,7 +11,6 @@ import {
   EntityType,
   ErrorCode,
   JobType,
-  Platform,
   PublicationStatus,
   Queue,
   rightsConfirmed,
@@ -63,7 +61,7 @@ export async function handlePublish(ctx: WorkerContext): Promise<void> {
         'Не удалось расшифровать токен аккаунта (сменился ENCRYPTION_KEY?) — переподключите аккаунт',
       );
     }
-    const localFile = join(tmpdir(), `cm-pub-${pub.id}.mp4`);
+    const localFile = join(ctx.tmpDir, `cm-pub-${pub.id}.mp4`);
     await downloadFile(pub.variant.finalKey, localFile);
 
     // Ретрай после сорванной загрузки приходит уже в UPLOADING.
@@ -77,11 +75,7 @@ export async function handlePublish(ctx: WorkerContext): Promise<void> {
 
     const pb = getPublisher(pub.account.platform);
 
-    // TikTok: creator info перед постом (ТЗ 6.6).
-    if (pub.account.platform === Platform.TIKTOK && pb.getCreatorInfo) {
-      await pb.getCreatorInfo(accessToken);
-    }
-
+    // TikTok: creator_info (доступная приватность) запрашивает сам публикатор (ТЗ 6.6).
     result = await pb.publish({
       platform: pub.account.platform,
       accountExternalId: pub.account.externalId,

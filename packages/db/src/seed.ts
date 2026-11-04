@@ -2,7 +2,7 @@
  * Сид: оператор, настройки по умолчанию, по 2 аккаунта (ru/en) на платформу,
  * демо-правило поиска с min_views = 10 000 000.
  */
-import { randomBytes, scryptSync } from 'node:crypto';
+import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { DEFAULT_SETTINGS } from '@content-move/shared';
 import { prisma } from './client.js';
 import { decryptToken, encryptToken } from './crypto.js';
@@ -13,15 +13,27 @@ function hashPassword(password: string): string {
   return `${salt}:${hash}`;
 }
 
+function verifyPassword(password: string, stored: string): boolean {
+  const [salt, hash] = stored.split(':');
+  if (!salt || !hash) return false;
+  const expected = Buffer.from(hash, 'hex');
+  const computed = scryptSync(password, salt, 64);
+  return computed.length === expected.length && timingSafeEqual(computed, expected);
+}
+
 async function main(): Promise<void> {
   const email = process.env.OPERATOR_EMAIL ?? 'operator@example.com';
   const password = process.env.OPERATOR_PASSWORD ?? 'change-me';
 
-  await prisma.user.upsert({
-    where: { email },
-    create: { email, passwordHash: hashPassword(password) },
-    update: {},
-  });
+  // Пароль из .env — источник истины: если сменили OPERATOR_PASSWORD, обновляем хэш
+  // (иначе остаётся пароль первого запуска, напр. дефолтный change-me).
+  const user = await prisma.user.findUnique({ where: { email } });
+  if (!user) {
+    await prisma.user.create({ data: { email, passwordHash: hashPassword(password) } });
+  } else if (!verifyPassword(password, user.passwordHash)) {
+    await prisma.user.update({ where: { email }, data: { passwordHash: hashPassword(password) } });
+    console.log('Пароль оператора обновлён из OPERATOR_PASSWORD');
+  }
 
   await prisma.setting.upsert({
     where: { key: 'app' },

@@ -1,10 +1,56 @@
-import { Controller, Delete, Get, Param, Query, Res } from '@nestjs/common';
+import { BadRequestException, Controller, Delete, Get, Param, Query, Res } from '@nestjs/common';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { FastifyReply } from 'fastify';
 import { encryptToken, prisma } from '@content-move/db';
 import { Platform } from '@content-move/shared';
+import {
+  isMockPlatform,
+  tiktokAuthorizeUrl,
+  tiktokConfigured,
+  tiktokDisplayName,
+  tiktokExchangeCode,
+} from '@content-move/providers';
+import { Public } from '../common/auth.guard.js';
 
-const MOCK = () => process.env.MOCK_PROVIDERS === 'true';
-const BASE = () => process.env.PUBLIC_BASE_URL ?? 'http://localhost:4000';
+/** Публичный адрес панели (https-домен туннеля/прокси) — из него строится redirect_uri. */
+const BASE = () => (process.env.PUBLIC_BASE_URL ?? 'http://localhost').replace(/\/$/, '');
+const STATE_TTL_MS = 10 * 60_000;
+
+function toPlatform(raw: string): Platform {
+  const p = raw.toUpperCase();
+  if (p !== Platform.TIKTOK && p !== Platform.YOUTUBE) throw new BadRequestException('Неизвестная платформа');
+  return p;
+}
+
+/** redirect_uri без query: TikTok/Google требуют точного совпадения с зарегистрированным. */
+const redirectUri = (platform: Platform) => `${BASE()}/api/v1/accounts/${platform.toLowerCase()}/callback`;
+
+/**
+ * state = base64url(payload).hmac — язык аккаунта и защита от CSRF. Подпись JWT_SECRET
+ * доказывает, что вход начал оператор из панели, поэтому сам колбэк публичный
+ * (браузер может прийти на него с другого домена, без cookie сессии).
+ */
+function signState(platform: Platform, language: string): string {
+  const payload = Buffer.from(
+    JSON.stringify({ p: platform, l: language, n: randomBytes(8).toString('hex'), e: Date.now() + STATE_TTL_MS }),
+  ).toString('base64url');
+  return `${payload}.${hmac(payload)}`;
+}
+
+function verifyState(state: string | undefined, platform: Platform): { language: string } | null {
+  const [payload, sig] = (state ?? '').split('.');
+  if (!payload || !sig) return null;
+  const expected = Buffer.from(hmac(payload));
+  const given = Buffer.from(sig);
+  if (expected.length !== given.length || !timingSafeEqual(expected, given)) return null;
+  const data = JSON.parse(Buffer.from(payload, 'base64url').toString()) as { p: string; l: string; e: number };
+  if (data.p !== platform || data.e < Date.now()) return null;
+  return { language: data.l === 'en' ? 'en' : 'ru' };
+}
+
+function hmac(value: string): string {
+  return createHmac('sha256', process.env.JWT_SECRET ?? 'dev-secret').update(value).digest('base64url');
+}
 
 @Controller('accounts')
 export class AccountsController {
@@ -15,79 +61,102 @@ export class AccountsController {
 
   /** Старт OAuth: возвращает URL авторизации платформы (ТЗ 9). */
   @Get(':platform/connect')
-  connect(@Param('platform') platform: string, @Query('language') language = 'ru') {
-    const redirectUri = `${BASE()}/api/v1/accounts/${platform}/callback?language=${language}`;
-    if (MOCK()) {
-      // В mock-режиме сразу ведём на колбэк с фиктивным кодом.
-      return { url: `${redirectUri}&code=mock-code` };
+  connect(@Param('platform') rawPlatform: string, @Query('language') language = 'ru') {
+    const platform = toPlatform(rawPlatform);
+    const state = signState(platform, language);
+    if (isMockPlatform(platform)) {
+      // Заглушка: сразу на колбэк с фиктивным кодом.
+      return { url: `${redirectUri(platform)}?code=mock-code&state=${encodeURIComponent(state)}` };
     }
-    if (platform.toUpperCase() === Platform.YOUTUBE) {
-      const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
-      url.searchParams.set('client_id', process.env.YOUTUBE_CLIENT_ID ?? '');
-      url.searchParams.set('redirect_uri', redirectUri);
-      url.searchParams.set('response_type', 'code');
-      url.searchParams.set('access_type', 'offline');
-      url.searchParams.set('prompt', 'consent');
-      url.searchParams.set(
-        'scope',
-        'https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly',
-      );
-      return { url: url.toString() };
+    if (platform === Platform.YOUTUBE) {
+      throw new BadRequestException('YouTube пока не подключён — работает на заглушках');
     }
-    // TikTok Login Kit
-    const url = new URL('https://www.tiktok.com/v2/auth/authorize/');
-    url.searchParams.set('client_key', process.env.TIKTOK_CLIENT_KEY ?? '');
-    url.searchParams.set('redirect_uri', redirectUri);
-    url.searchParams.set('response_type', 'code');
-    url.searchParams.set('scope', 'user.info.basic,video.publish,video.upload');
-    return { url: url.toString() };
+    if (!tiktokConfigured()) {
+      throw new BadRequestException('Не заданы TIKTOK_CLIENT_KEY / TIKTOK_CLIENT_SECRET');
+    }
+    return { url: tiktokAuthorizeUrl(redirectUri(platform), state) };
   }
 
-  /** OAuth-колбэк: обмен кода на токены, сохранение зашифрованными. */
+  /** OAuth-колбэк: обмен кода на токены, сохранение зашифрованными, возврат в панель. */
+  @Public()
   @Get(':platform/callback')
   async callback(
-    @Param('platform') platform: string,
-    @Query('code') code: string,
-    @Query('language') language = 'ru',
-    @Res({ passthrough: true }) res: FastifyReply,
+    @Param('platform') rawPlatform: string,
+    @Query('code') code: string | undefined,
+    @Query('state') state: string | undefined,
+    @Query('error') oauthError: string | undefined,
+    @Res() res: FastifyReply,
   ) {
-    const plat = platform.toUpperCase() === Platform.TIKTOK ? Platform.TIKTOK : Platform.YOUTUBE;
-    let accessToken = 'mock-access';
-    let refreshToken = 'mock-refresh';
-    let externalId = `${plat}-${language}-${Date.now()}`;
-    let displayName = `${plat} ${language.toUpperCase()}`;
+    // Явный 302: Nest заранее ставит 200, и без кода браузер не пойдёт по Location.
+    const back = (params: Record<string, string>) => res.redirect(302, `${BASE()}/accounts?${new URLSearchParams(params)}`);
+    const platform = toPlatform(rawPlatform);
+    const verified = verifyState(state, platform);
+    if (!verified) return back({ error: 'Ссылка входа устарела или подделана — начните подключение заново' });
+    if (oauthError || !code) return back({ error: `Платформа отклонила вход: ${oauthError ?? 'нет кода'}` });
+    const { language } = verified;
 
-    if (!MOCK() && code) {
-      // Здесь — реальный обмен кода на токены у платформы (упрощённо опущен).
-      accessToken = `real-access-${code}`;
-      refreshToken = `real-refresh-${code}`;
+    try {
+      if (isMockPlatform(platform)) {
+        await this.save(platform, language, {
+          externalId: `${platform}-${language}-${Date.now()}`,
+          displayName: `${platform} ${language.toUpperCase()}`,
+          accessToken: 'mock-access',
+          refreshToken: 'mock-refresh',
+          expiresAt: new Date(Date.now() + 3600_000),
+          scopes: ['video.publish'],
+        });
+        return back({ connected: platform });
+      }
+
+      // Реальный TikTok: код → токены (access 24 ч, refresh 365 дней).
+      const tokens = await tiktokExchangeCode(code, redirectUri(platform));
+      const name = (await tiktokDisplayName(tokens.accessToken)) ?? `TikTok ${language.toUpperCase()}`;
+      await this.save(platform, language, {
+        externalId: tokens.openId,
+        displayName: name,
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
+        expiresAt: tokens.expiresAt,
+        scopes: tokens.scopes,
+      });
+      return back({ connected: platform, name });
+    } catch (e) {
+      return back({ error: (e as Error).message.slice(0, 200) });
     }
-
-    await prisma.platformAccount.upsert({
-      where: { platform_externalId: { platform: plat, externalId } },
-      create: {
-        platform: plat,
-        language,
-        displayName,
-        externalId,
-        accessTokenEnc: encryptToken(accessToken),
-        refreshTokenEnc: encryptToken(refreshToken),
-        expiresAt: new Date(Date.now() + 3600_000),
-        scopes: plat === Platform.YOUTUBE ? ['youtube.upload', 'youtube.readonly'] : ['video.publish'],
-        timezone: language === 'ru' ? 'Europe/Moscow' : 'America/New_York',
-        status: 'ACTIVE',
-        auditMode: 'PRIVATE_ONLY',
-      },
-      update: { accessTokenEnc: encryptToken(accessToken), status: 'ACTIVE' },
-    });
-
-    res.redirect(`${BASE().replace(':4000', ':5173')}/accounts?connected=${plat}`);
-    return { ok: true };
   }
 
   @Delete(':id')
   async remove(@Param('id') id: string) {
     await prisma.platformAccount.update({ where: { id }, data: { status: 'REVOKED' } });
     return { ok: true };
+  }
+
+  private async save(
+    platform: Platform,
+    language: string,
+    a: { externalId: string; displayName: string; accessToken: string; refreshToken: string; expiresAt: Date; scopes: string[] },
+  ) {
+    const tokens = {
+      accessTokenEnc: encryptToken(a.accessToken),
+      refreshTokenEnc: encryptToken(a.refreshToken),
+      expiresAt: a.expiresAt,
+      scopes: a.scopes,
+      status: 'ACTIVE' as const,
+    };
+    await prisma.platformAccount.upsert({
+      where: { platform_externalId: { platform, externalId: a.externalId } },
+      create: {
+        platform,
+        language,
+        displayName: a.displayName,
+        externalId: a.externalId,
+        timezone: language === 'ru' ? 'Europe/Moscow' : 'America/New_York',
+        // Неаудированное приложение TikTok публикует только приватно (ТЗ 2).
+        auditMode: 'PRIVATE_ONLY',
+        ...tokens,
+      },
+      // Повторное подключение того же аккаунта: свежие токены, язык как выбран сейчас.
+      update: { ...tokens, language, displayName: a.displayName },
+    });
   }
 }

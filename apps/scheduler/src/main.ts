@@ -10,7 +10,8 @@
  */
 import { randomUUID } from 'node:crypto';
 import { Cron } from 'croner';
-import { prisma, Prisma } from '@content-move/db';
+import { decryptToken, encryptToken, prisma, Prisma } from '@content-move/db';
+import { isMockPlatform, tiktokRefresh } from '@content-move/providers';
 import {
   assertTopology,
   fetchQueueStats,
@@ -22,6 +23,7 @@ import {
 import {
   EventType,
   JobType,
+  Platform,
   PublicationStatus,
   Queue,
   type JobMessage,
@@ -163,15 +165,46 @@ async function refreshTokens(): Promise<void> {
     where: { status: 'ACTIVE', expiresAt: { lte: soon } },
   });
   for (const a of accounts) {
-    // Заглушка: реальное обновление — через OAuth refresh конкретной платформы.
-    logger.info({ accountId: a.id }, 'токен близок к истечению — требуется refresh');
-    await publishEvent({
-      type: EventType.ALERT,
-      severity: 'warning',
-      code: 'TOKEN_EXPIRING',
-      message: `Токен аккаунта ${a.displayName} скоро истечёт`,
-    });
+    // Заглушки: токен фиктивный — просто продлеваем, без тревог в панели.
+    if (isMockPlatform(a.platform)) {
+      await prisma.platformAccount.update({ where: { id: a.id }, data: { expiresAt: new Date(Date.now() + 86_400_000) } });
+      continue;
+    }
+    if (a.platform !== Platform.TIKTOK || !a.refreshTokenEnc) {
+      await alert('warning', 'TOKEN_EXPIRING', `Токен аккаунта ${a.displayName} скоро истечёт — переподключите аккаунт`);
+      continue;
+    }
+    try {
+      // TikTok: access 24 ч, refresh 365 дней; refresh_token при обновлении может смениться.
+      const t = await tiktokRefresh(decryptToken(a.refreshTokenEnc));
+      await prisma.platformAccount.update({
+        where: { id: a.id },
+        data: {
+          accessTokenEnc: encryptToken(t.accessToken),
+          refreshTokenEnc: t.refreshToken ? encryptToken(t.refreshToken) : undefined,
+          expiresAt: t.expiresAt,
+        },
+      });
+      logger.info({ accountId: a.id }, 'токен TikTok обновлён');
+    } catch (e) {
+      const msg = (e as Error).message;
+      // Отозван/просрочен refresh — только переподключение; сеть и 5xx — повторим через 5 мин.
+      const revoked = /invalid_grant|invalid_request|access_denied|expired/i.test(msg);
+      if (revoked) await prisma.platformAccount.update({ where: { id: a.id }, data: { status: 'EXPIRED' } });
+      logger.warn({ accountId: a.id, err: msg }, 'не удалось обновить токен');
+      await alert(
+        revoked ? 'critical' : 'warning',
+        'TOKEN_REFRESH_FAILED',
+        revoked
+          ? `Доступ к ${a.displayName} истёк — переподключите аккаунт в «Аккаунтах»`
+          : `Не удалось обновить токен ${a.displayName}, повторю позже`,
+      );
+    }
   }
+}
+
+function alert(severity: 'warning' | 'critical', code: string, message: string) {
+  return publishEvent({ type: EventType.ALERT, severity, code, message });
 }
 
 // ─── Очистка хранилища (ТЗ 11) ─────────────────────────────────────────────

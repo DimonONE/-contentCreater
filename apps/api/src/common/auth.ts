@@ -16,9 +16,19 @@ export function signToken(payload: { sub: string; email: string }): string {
   return jwt.sign(payload, SECRET, { expiresIn: '7d' });
 }
 
+/**
+ * MVP — один оператор (ТЗ 1): входить может только учётка из OPERATOR_EMAIL.
+ * Прежние учётки в БД (напр. дефолтная после смены OPERATOR_EMAIL) не пускаем.
+ */
+export function isOperatorEmail(email: string): boolean {
+  const operator = process.env.OPERATOR_EMAIL;
+  return !operator || email.toLowerCase() === operator.toLowerCase();
+}
+
 export function verifyToken(token: string): { sub: string; email: string } | null {
   try {
-    return jwt.verify(token, SECRET) as { sub: string; email: string };
+    const payload = jwt.verify(token, SECRET) as { sub: string; email: string };
+    return isOperatorEmail(payload.email) ? payload : null;
   } catch {
     return null;
   }

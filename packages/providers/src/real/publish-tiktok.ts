@@ -16,6 +16,31 @@ import type { CreatorInfo, Publisher, PublishInput } from '../types.js';
 
 const API = 'https://open.tiktokapis.com/v2';
 
+// Правила загрузки чанками (Content Posting API, media transfer guide):
+// файл < 5 МБ — одним куском; иначе куски 5–64 МБ, count = floor(size / chunk),
+// последний кусок забирает остаток (до 128 МБ).
+const MIN_CHUNK = 5 * 1024 * 1024;
+const CHUNK = 10 * 1024 * 1024;
+
+export function planChunks(size: number): { chunkSize: number; count: number } {
+  if (size < MIN_CHUNK) return { chunkSize: size, count: 1 };
+  const chunkSize = Math.min(CHUNK, size);
+  return { chunkSize, count: Math.max(1, Math.floor(size / chunkSize)) };
+}
+
+/** Уровень приватности — только из разрешённых аккаунту (у неаудированного приложения — SELF_ONLY). */
+export function pickPrivacy(privacy: string, allowed: string[]): string {
+  const wanted = privacy === 'PUBLIC' ? 'PUBLIC_TO_EVERYONE' : 'SELF_ONLY';
+  if (allowed.includes(wanted)) return wanted;
+  return allowed.includes('SELF_ONLY') ? 'SELF_ONLY' : (allowed[0] ?? 'SELF_ONLY');
+}
+
+/** Подпись TikTok — до 2200 символов: описание (с атрибуцией и хэштегами) или заголовок + хэштеги. */
+export function caption(input: Pick<PublishInput, 'title' | 'description' | 'hashtags'>): string {
+  const text = input.description?.trim() || `${input.title} ${input.hashtags.join(' ')}`;
+  return [...text].slice(0, 2200).join('');
+}
+
 export class TiktokPublisher implements Publisher {
   readonly name = 'tiktok';
   readonly platform = 'TIKTOK';
@@ -23,11 +48,13 @@ export class TiktokPublisher implements Publisher {
   async getCreatorInfo(accessToken: string): Promise<CreatorInfo> {
     const res = await fetch(`${API}/post/publish/creator_info/query/`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json; charset=UTF-8' },
     });
-    const data = (await res.json()) as {
+    const data = (await res.json().catch(() => ({}))) as {
       data?: { privacy_level_options?: string[]; max_video_post_duration_sec?: number };
+      error?: { code: string; message: string };
     };
+    this.throwOnError(data.error);
     return {
       privacyLevels: data.data?.privacy_level_options ?? ['SELF_ONLY'],
       maxDurationS: data.data?.max_video_post_duration_sec ?? 180,
@@ -36,44 +63,54 @@ export class TiktokPublisher implements Publisher {
 
   async publish(input: PublishInput): Promise<PublishResult> {
     const bytes = await readFile(input.videoPath);
-    // Шаг 1: init Direct Post с source=FILE_UPLOAD.
+    const creator = await this.getCreatorInfo(input.accessToken);
+    const chunks = planChunks(bytes.length);
+
+    // Шаг 1: init Direct Post с source=FILE_UPLOAD (верификация домена не нужна).
     const init = await fetch(`${API}/post/publish/video/init/`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${input.accessToken}`, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${input.accessToken}`, 'Content-Type': 'application/json; charset=UTF-8' },
       body: JSON.stringify({
         post_info: {
-          title: `${input.title} ${input.hashtags.join(' ')}`.slice(0, 150),
-          // До аудита приложения — только приватно (ТЗ 2).
-          privacy_level: input.privacy === 'PUBLIC' ? 'PUBLIC_TO_EVERYONE' : 'SELF_ONLY',
+          title: caption(input),
+          privacy_level: pickPrivacy(input.privacy, creator.privacyLevels),
           disable_comment: false,
+          disable_duet: false,
+          disable_stitch: false,
           brand_content_toggle: false,
           is_aigc: input.isAiGenerated,
         },
         source_info: {
           source: 'FILE_UPLOAD',
           video_size: bytes.length,
-          chunk_size: bytes.length,
-          total_chunk_count: 1,
+          chunk_size: chunks.chunkSize,
+          total_chunk_count: chunks.count,
         },
       }),
     });
-    const initData = (await init.json()) as {
+    const initData = (await init.json().catch(() => ({}))) as {
       data?: { publish_id: string; upload_url: string };
       error?: { code: string; message: string };
     };
     this.throwOnError(initData.error);
-    const { publish_id, upload_url } = initData.data!;
+    if (!initData.data) throw WorkerError.retryable(ErrorCode.UPLOAD_FAILED, `tiktok init ${init.status}`);
+    const { publish_id, upload_url } = initData.data;
 
-    // Шаг 2: загрузка байтов.
-    const put = await fetch(upload_url, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'video/mp4',
-        'Content-Range': `bytes 0-${bytes.length - 1}/${bytes.length}`,
-      },
-      body: bytes,
-    });
-    if (!put.ok) throw WorkerError.retryable(ErrorCode.UPLOAD_FAILED, `tiktok upload ${put.status}`);
+    // Шаг 2: загрузка байтов по чанкам (последний забирает остаток).
+    for (let i = 0; i < chunks.count; i += 1) {
+      const start = i * chunks.chunkSize;
+      const end = i === chunks.count - 1 ? bytes.length - 1 : start + chunks.chunkSize - 1;
+      const put = await fetch(upload_url, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'video/mp4',
+          'Content-Length': String(end - start + 1),
+          'Content-Range': `bytes ${start}-${end}/${bytes.length}`,
+        },
+        body: bytes.subarray(start, end + 1),
+      });
+      if (!put.ok) throw WorkerError.retryable(ErrorCode.UPLOAD_FAILED, `tiktok upload chunk ${i + 1}/${chunks.count}: ${put.status}`);
+    }
 
     return { externalId: publish_id, url: '' };
   }

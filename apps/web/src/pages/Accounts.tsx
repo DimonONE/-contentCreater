@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../lib/api.js';
 
@@ -5,15 +7,42 @@ export default function Accounts() {
   const qc = useQueryClient();
   const { data } = useQuery({ queryKey: ['accounts'], queryFn: () => api.get<any[]>('/accounts') });
 
+  // Результат OAuth: колбэк возвращает сюда ?connected=… или ?error=…
+  const [params, setParams] = useSearchParams();
+  const [connectError, setConnectError] = useState('');
+  const notice = params.get('connected')
+    ? { ok: true, text: `Подключено: ${params.get('name') ?? params.get('connected')}` }
+    : params.get('error')
+      ? { ok: false, text: params.get('error')! }
+      : connectError
+        ? { ok: false, text: connectError }
+        : null;
+
   const connect = async (platform: string, language: string) => {
-    const { url } = await api.get<{ url: string }>(`/accounts/${platform}/connect?language=${language}`);
-    window.location.href = url;
+    setConnectError('');
+    try {
+      const { url } = await api.get<{ url: string }>(`/accounts/${platform}/connect?language=${language}`);
+      window.location.href = url;
+    } catch (e) {
+      const raw = (e as Error).message;
+      try {
+        setConnectError(JSON.parse(raw).message ?? raw);
+      } catch {
+        setConnectError(raw);
+      }
+    }
   };
   const disconnect = useMutation({ mutationFn: (id: string) => api.del(`/accounts/${id}`), onSuccess: () => qc.invalidateQueries() });
 
   return (
     <div>
       <h1 className="page-title">Аккаунты</h1>
+      {notice && (
+        <div className={`mb-4 flex items-start justify-between gap-2 rounded-md p-3 text-sm ${notice.ok ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-700'}`}>
+          <span className="break-words">{notice.text}</span>
+          <button className="shrink-0 text-lg leading-none" aria-label="Скрыть" onClick={() => { setParams({}); setConnectError(''); }}>✕</button>
+        </div>
+      )}
       <div className="mb-4 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
         {['youtube', 'tiktok'].flatMap((p) => ['ru', 'en'].map((l) => (
           <button key={`${p}-${l}`} className="btn btn-dark" onClick={() => connect(p, l)}>

@@ -35,7 +35,14 @@ x-node-env: &node-env
   OPERATOR_EMAIL: ${OPERATOR_EMAIL:-operator@example.com}
   OPERATOR_PASSWORD: ${OPERATOR_PASSWORD:-change-me}
   COOKIE_SECURE: ${COOKIE_SECURE:-false}
-  PUBLIC_BASE_URL: http://13.53.174.214
+  # Публичный адрес панели: из него строится redirect_uri OAuth (для TikTok — https-домен ngrok).
+  PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost}
+  # Платформы, работающие по-настоящему при MOCK_PROVIDERS=true (через запятую): tiktok
+  REAL_PLATFORMS: ${REAL_PLATFORMS:-}
+  TIKTOK_CLIENT_KEY: ${TIKTOK_CLIENT_KEY:-}
+  TIKTOK_CLIENT_SECRET: ${TIKTOK_CLIENT_SECRET:-}
+  TIKTOK_DISCOVERY_PROVIDER: ${TIKTOK_DISCOVERY_PROVIDER:-manual}
+  TIKTOK_DISCOVERY_API_KEY: ${TIKTOK_DISCOVERY_API_KEY:-}
 
 services:
   postgres:
@@ -187,6 +194,17 @@ services:
     restart: unless-stopped
     command: node apps/workers/dist/main.js
     volumes: ["s3mock:/s3mock"]
+
+  # HTTPS-туннель ngrok (бесплатный статический домен *.ngrok-free.app) — нужен для
+  # OAuth TikTok. Включается профилем: COMPOSE_PROFILES=tunnel + NGROK_AUTHTOKEN, NGROK_DOMAIN в .env.
+  ngrok:
+    image: ngrok/ngrok:3
+    profiles: ["tunnel"]
+    command: ["http", "web:80", "--url=${NGROK_DOMAIN:-}", "--log=stdout"]
+    environment:
+      NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN:-}
+    depends_on: [web]
+    restart: unless-stopped
 
 volumes:
   pgdata:
