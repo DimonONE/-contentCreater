@@ -20,13 +20,13 @@ export default function Login() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center">
-      <form onSubmit={submit} className="w-80 rounded-lg border border-slate-200 bg-white p-6 shadow">
+    <div className="flex min-h-screen items-center justify-center p-4">
+      <form onSubmit={submit} className="w-full max-w-sm rounded-lg border border-slate-200 bg-white p-6 shadow">
         <h1 className="mb-4 text-xl font-bold">Вход в Content Move</h1>
-        <input className="mb-2 w-full rounded border px-3 py-2" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="email" />
-        <input className="mb-2 w-full rounded border px-3 py-2" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="пароль" />
+        <input className="input mb-2" type="email" autoComplete="username" inputMode="email" autoCapitalize="off" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="email" />
+        <input className="input mb-2" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="пароль" />
         {error && <div className="mb-2 text-sm text-red-600">{error}</div>}
-        <button className="w-full rounded bg-slate-900 py-2 text-white">Войти</button>
+        <button className="btn btn-dark w-full">Войти</button>
       </form>
     </div>
   );

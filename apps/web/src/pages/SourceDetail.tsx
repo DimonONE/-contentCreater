@@ -19,18 +19,18 @@ export default function SourceDetail() {
 
   return (
     <div>
-      <h1 className="mb-2 text-2xl font-bold">{src.title}</h1>
+      <h1 className="mb-2 break-words text-xl font-bold sm:text-2xl">{src.title}</h1>
       <div className="mb-4 text-sm text-slate-500">{src.channelName} · {Number(src.views).toLocaleString()} просмотров · {src.status}</div>
 
-      <div className="mb-4 flex items-center gap-2">
-        <select className="rounded border px-2 py-1" value={src.rightsStatus} onChange={(e) => setRights.mutate(e.target.value)}>
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <select className="input w-full sm:w-56" aria-label="Права" value={src.rightsStatus} onChange={(e) => setRights.mutate(e.target.value)}>
           {RIGHTS.map((r) => <option key={r}>{r}</option>)}
         </select>
-        <button className="rounded bg-emerald-600 px-3 py-1 text-white" onClick={() => approve.mutate()}>Одобрить</button>
-        <button className="rounded bg-amber-600 px-3 py-1 text-white" onClick={() => retry.mutate()}>Retry</button>
+        <button className="btn btn-green flex-1 sm:flex-none" onClick={() => approve.mutate()}>Одобрить</button>
+        <button className="btn btn-amber flex-1 sm:flex-none" onClick={() => retry.mutate()}>Retry</button>
       </div>
 
-      <div className="grid grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <div>
           <h2 className="mb-2 font-semibold">Предложенные клипы</h2>
           <div className="flex flex-col gap-2">
@@ -47,7 +47,7 @@ export default function SourceDetail() {
 
         <div>
           <h2 className="mb-2 font-semibold">История задач</h2>
-          <div className="max-h-96 overflow-auto text-xs">
+          <div className="max-h-96 overflow-auto break-words text-xs">
             {(jobs ?? []).map((j) => (
               <div key={j.id} className="border-b py-1">
                 <span className="font-medium">{j.type}</span> · {j.status} · попытка {j.attempt}

@@ -3,9 +3,56 @@
 @tailwind utilities;
 
 :root {
-  color-scheme: light dark;
+  /* Панель пока только светлая: иначе нативные контролы темнеют на светлом фоне. */
+  color-scheme: light;
+  /* Высота нижней навигации на телефоне — для отступов контента и плавающих панелей. */
+  --tabbar-h: 3.5rem;
 }
 body {
   @apply bg-slate-50 text-slate-900 antialiased;
   margin: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+@layer components {
+  /* Кнопки: ≥ 44 px по высоте на телефоне, компактнее на десктопе (ТЗ 10.1). */
+  .btn {
+    @apply inline-flex min-h-[44px] items-center justify-center gap-1 rounded-md px-4 text-sm font-medium
+      transition-colors disabled:opacity-50 sm:min-h-[36px] sm:px-3;
+  }
+  .btn-sm {
+    @apply inline-flex min-h-[40px] items-center justify-center rounded-md px-3 text-xs font-medium
+      transition-colors disabled:opacity-50 sm:min-h-[28px] sm:px-2;
+  }
+  .btn-dark { @apply bg-slate-900 text-white hover:bg-slate-700; }
+  .btn-green { @apply bg-emerald-600 text-white hover:bg-emerald-700; }
+  .btn-blue { @apply bg-blue-600 text-white hover:bg-blue-700; }
+  .btn-red { @apply bg-red-600 text-white hover:bg-red-700; }
+  .btn-amber { @apply bg-amber-600 text-white hover:bg-amber-700; }
+  .btn-ghost { @apply border border-slate-300 bg-white text-slate-700 hover:bg-slate-100; }
+
+  /* Поля: 16 px на телефоне — iOS не зумит при фокусе. */
+  .input {
+    @apply min-h-[44px] w-full rounded-md border border-slate-300 bg-white px-3 text-base sm:min-h-[38px] sm:text-sm;
+  }
+  .card { @apply rounded-lg border border-slate-200 bg-white p-3 sm:p-4; }
+  /* На телефоне название экрана уже в верхней панели — h1 не дублируем. */
+  .page-title { @apply mb-4 hidden text-2xl font-bold lg:block; }
+}
+
+/* Отступ контента под нижней навигацией (только < lg, где она видна). */
+.main-pad { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 1rem); }
+@media (min-width: 1024px) { .main-pad { padding-bottom: 1.5rem; } }
+
+/* FullCalendar на узких экранах: компактная шапка. */
+@media (max-width: 639px) {
+  .fc .fc-toolbar { flex-wrap: wrap; gap: 0.5rem; }
+  .fc .fc-toolbar-title { font-size: 1rem; }
+}
+
+/* Сенсорные экраны любой ширины (планшеты): размеры под палец, даже если по ширине
+   уже действует компактная десктопная раскладка (ТЗ 10.1). Вне @layer — перекрывает sm:. */
+@media (pointer: coarse) {
+  .btn, .input { min-height: 44px; }
+  .btn-sm { min-height: 40px; }
 }

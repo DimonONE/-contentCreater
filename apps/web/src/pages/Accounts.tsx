@@ -13,15 +13,34 @@ export default function Accounts() {
 
   return (
     <div>
-      <h1 className="mb-4 text-2xl font-bold">Аккаунты</h1>
-      <div className="mb-4 flex gap-2">
+      <h1 className="page-title">Аккаунты</h1>
+      <div className="mb-4 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
         {['youtube', 'tiktok'].flatMap((p) => ['ru', 'en'].map((l) => (
-          <button key={`${p}-${l}`} className="rounded bg-slate-900 px-3 py-2 text-sm text-white" onClick={() => connect(p, l)}>
+          <button key={`${p}-${l}`} className="btn btn-dark" onClick={() => connect(p, l)}>
             + Подключить {p.toUpperCase()} ({l})
           </button>
         )))}
       </div>
-      <table className="w-full text-sm">
+      {/* Телефон: карточки */}
+      <div className="flex flex-col gap-2 md:hidden">
+        {(data ?? []).map((a) => (
+          <div key={a.id} className="card flex items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="font-medium">{a.displayName}</div>
+              <div className="text-xs text-slate-500">
+                {a.platform} · {a.language} · {a.timezone}
+              </div>
+              <div className="mt-1 text-xs">
+                <span className={a.status === 'ACTIVE' ? 'text-emerald-600' : 'text-red-600'}>{a.status}</span>
+                {' · '}
+                {a.auditMode === 'PRIVATE_ONLY' ? '🔒 только private' : '🌐 public'}
+              </div>
+            </div>
+            <button className="btn-sm btn-ghost text-red-600" onClick={() => disconnect.mutate(a.id)}>Отключить</button>
+          </div>
+        ))}
+      </div>
+      <table className="hidden w-full text-sm md:table">
         <thead><tr className="border-b text-left text-slate-500"><th className="p-2">Платформа</th><th className="p-2">Язык</th><th className="p-2">Имя</th><th className="p-2">Статус</th><th className="p-2">Режим</th><th className="p-2">TZ</th><th className="p-2"></th></tr></thead>
         <tbody>
           {(data ?? []).map((a) => (

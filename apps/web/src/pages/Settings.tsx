@@ -20,20 +20,29 @@ export default function Settings() {
 
   return (
     <div>
-      <h1 className="mb-2 text-2xl font-bold">Настройки</h1>
+      <h1 className="page-title !mb-2">Настройки</h1>
       <p className="mb-4 text-sm text-slate-500">
         Изменения применяются без рестарта (воркеры читают из Redis-кэша). Блокировка обработки без
         подтверждённых прав — всегда включена и не отключается.
       </p>
       <textarea
-        className="h-[32rem] w-full rounded border p-3 font-mono text-xs"
+        className="h-[60vh] w-full rounded border border-slate-300 p-3 font-mono text-xs sm:h-[32rem]"
+        spellCheck={false}
+        autoCapitalize="off"
+        autoCorrect="off"
         value={text}
         onChange={(e) => setText(e.target.value)}
       />
       {error && <div className="mt-2 text-sm text-red-600">{error}</div>}
-      <button className="mt-3 rounded bg-slate-900 px-4 py-2 text-white" onClick={() => { try { JSON.parse(text); save.mutate(); } catch { setError('Невалидный JSON'); } }}>
+      {/* Кнопка всегда под рукой: на телефоне закреплена над нижней навигацией (ТЗ 10.1). */}
+      <div
+        className="sticky z-10 -mx-3 mt-3 bg-slate-50/95 px-3 py-2 sm:static sm:mx-0 sm:bg-transparent sm:p-0"
+        style={{ bottom: 'calc(var(--tabbar-h) + env(safe-area-inset-bottom))' }}
+      >
+      <button className="btn btn-dark w-full sm:w-auto" onClick={() => { try { JSON.parse(text); save.mutate(); } catch { setError('Невалидный JSON'); } }}>
         Сохранить
       </button>
+      </div>
     </div>
   );
 }

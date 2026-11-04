@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../lib/api.js';
 
@@ -46,37 +47,56 @@ export default function Pipeline() {
     ...(pubs.data ?? []).map((p) => ({ id: p.id, title: p.title || 'Публикация', kind: 'publication' as const, status: p.status })),
   ];
 
+  const board = useRef<HTMLDivElement>(null);
+  const columns = COLUMNS.map((col) => ({ ...col, cards: cards.filter(col.match) }));
+  const scrollTo = (key: string) =>
+    board.current?.querySelector<HTMLElement>(`[data-col="${key}"]`)?.scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' });
+
   return (
     <div>
-      <h1 className="mb-4 text-2xl font-bold">Пайплайн</h1>
-      <div className="flex gap-3 overflow-x-auto pb-4">
-        {COLUMNS.map((col) => {
-          const colCards = cards.filter(col.match);
-          return (
-            <div key={col.key} className="w-56 shrink-0 rounded-lg bg-slate-100 p-2">
-              <div className="mb-2 flex justify-between text-sm font-semibold">
-                <span>{col.label}</span>
-                <span className="text-slate-400">{colCards.length}</span>
-              </div>
-              <div className="flex flex-col gap-2">
-                {colCards.slice(0, 50).map((c) => (
-                  <div key={`${c.kind}-${c.id}`} className="rounded border bg-white p-2 text-xs">
-                    <div className="mb-1 line-clamp-2 font-medium">{c.title}</div>
-                    <div className="text-slate-400">{c.kind} · {c.status}</div>
-                    <div className="mt-1 flex gap-1">
+      <h1 className="page-title">Пайплайн</h1>
+
+      {/* Переключатель колонок (телефон/планшет): быстрый переход вместо долгого свайпа */}
+      <div className="-mx-3 mb-3 flex gap-2 overflow-x-auto px-3 pb-1 lg:hidden">
+        {columns.map((col) => (
+          <button
+            key={col.key}
+            className={`min-h-[40px] shrink-0 rounded-full border px-3 text-xs ${col.cards.length ? 'border-slate-300 bg-white' : 'border-transparent bg-slate-100 text-slate-400'}`}
+            onClick={() => scrollTo(col.key)}
+          >
+            {col.label} <span className="font-semibold">{col.cards.length}</span>
+          </button>
+        ))}
+      </div>
+
+      <div ref={board} className="-mx-3 flex snap-x snap-mandatory gap-3 overflow-x-auto scroll-px-3 px-3 pb-4 sm:mx-0 sm:snap-none sm:px-0">
+        {columns.map((col) => (
+          <div key={col.key} data-col={col.key} className="w-[85vw] max-w-sm shrink-0 snap-start rounded-lg bg-slate-100 p-2 sm:w-56">
+            <div className="mb-2 flex justify-between px-1 text-sm font-semibold">
+              <span>{col.label}</span>
+              <span className="text-slate-400">{col.cards.length}</span>
+            </div>
+            <div className="flex flex-col gap-2">
+              {col.cards.slice(0, 50).map((c) => (
+                <div key={`${c.kind}-${c.id}`} className="rounded border bg-white p-2 text-sm sm:text-xs">
+                  <div className="mb-1 line-clamp-2 font-medium">{c.title}</div>
+                  <div className="text-xs text-slate-400">{c.kind} · {c.status}</div>
+                  {(col.key === 'found' || col.key === 'review' || (col.key === 'errors' && c.kind === 'source')) && (
+                    <div className="mt-2 flex gap-1">
                       {(col.key === 'found' || col.key === 'review') && (
-                        <button className="rounded bg-emerald-600 px-2 py-0.5 text-white" onClick={() => approve.mutate(c)}>Одобрить</button>
+                        <button className="btn-sm btn-green flex-1 sm:flex-none" onClick={() => approve.mutate(c)}>Одобрить</button>
                       )}
                       {col.key === 'errors' && c.kind === 'source' && (
-                        <button className="rounded bg-amber-600 px-2 py-0.5 text-white" onClick={() => retry.mutate(c)}>Retry</button>
+                        <button className="btn-sm btn-amber flex-1 sm:flex-none" onClick={() => retry.mutate(c)}>Retry</button>
                       )}
                     </div>
-                  </div>
-                ))}
-              </div>
+                  )}
+                </div>
+              ))}
+              {col.cards.length === 0 && <div className="px-1 py-4 text-center text-xs text-slate-400">Пусто</div>}
             </div>
-          );
-        })}
+          </div>
+        ))}
       </div>
     </div>
   );

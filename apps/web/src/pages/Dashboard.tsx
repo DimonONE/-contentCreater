@@ -5,7 +5,7 @@ import type { DashboardSummary } from '@content-move/shared';
 function Bar({ used, budget, label }: { used: number; budget: number; label: string }) {
   const pct = budget ? Math.min(100, Math.round((used / budget) * 100)) : 0;
   return (
-    <div className="rounded-lg border bg-white p-4">
+    <div className="card">
       <div className="mb-1 text-sm text-slate-500">{label}</div>
       <div className="mb-2 text-lg font-semibold">{used} / {budget}</div>
       <div className="h-2 w-full rounded bg-slate-100">
@@ -25,35 +25,35 @@ export default function Dashboard() {
 
   return (
     <div>
-      <h1 className="mb-4 text-2xl font-bold">Дашборд</h1>
-      <div className="mb-6 grid grid-cols-4 gap-4">
-        <div className="rounded-lg border bg-white p-4"><div className="text-sm text-slate-500">Постов сегодня</div><div className="text-2xl font-bold">{data.postsToday}</div></div>
-        <div className="rounded-lg border bg-white p-4"><div className="text-sm text-slate-500">Постов завтра</div><div className="text-2xl font-bold">{data.postsTomorrow}</div></div>
-        <div className="rounded-lg border bg-white p-4"><div className="text-sm text-slate-500">Ошибок за 24 ч</div><div className="text-2xl font-bold text-red-600">{data.errors24h}</div></div>
-        <div className="rounded-lg border bg-white p-4"><div className="text-sm text-slate-500">Этапов активно</div><div className="text-2xl font-bold">{Object.keys(data.stages).length}</div></div>
+      <h1 className="page-title">Дашборд</h1>
+      <div className="mb-4 grid grid-cols-2 gap-3 sm:mb-6 sm:gap-4 lg:grid-cols-4">
+        <div className="card"><div className="text-xs text-slate-500 sm:text-sm">Постов сегодня</div><div className="text-2xl font-bold">{data.postsToday}</div></div>
+        <div className="card"><div className="text-xs text-slate-500 sm:text-sm">Постов завтра</div><div className="text-2xl font-bold">{data.postsTomorrow}</div></div>
+        <div className="card"><div className="text-xs text-slate-500 sm:text-sm">Ошибок за 24 ч</div><div className="text-2xl font-bold text-red-600">{data.errors24h}</div></div>
+        <div className="card"><div className="text-xs text-slate-500 sm:text-sm">Этапов активно</div><div className="text-2xl font-bold">{Object.keys(data.stages).length}</div></div>
       </div>
 
-      <div className="mb-6 grid grid-cols-2 gap-4">
+      <div className="mb-4 grid grid-cols-1 gap-3 sm:mb-6 sm:gap-4 md:grid-cols-2">
         <Bar label="Квота YouTube (сегодня)" used={data.youtubeQuota.used} budget={data.youtubeQuota.budget} />
         <Bar label="Бюджет ElevenLabs (месяц, мин)" used={data.elevenlabsBudget.usedMinutes} budget={data.elevenlabsBudget.budgetMinutes} />
       </div>
 
-      <div className="grid grid-cols-2 gap-4">
-        <div className="rounded-lg border bg-white p-4">
+      <div className="grid grid-cols-1 gap-3 sm:gap-4 md:grid-cols-2">
+        <div className="card">
           <h2 className="mb-2 font-semibold">Этапы пайплайна</h2>
-          <div className="grid grid-cols-2 gap-1 text-sm">
+          <div className="grid grid-cols-1 gap-x-4 gap-y-1 text-sm sm:grid-cols-2">
             {Object.entries(data.stages).map(([k, v]) => (
               <div key={k} className="flex justify-between border-b py-1"><span className="text-slate-500">{k}</span><span className="font-medium">{v}</span></div>
             ))}
           </div>
         </div>
-        <div className="rounded-lg border bg-white p-4">
+        <div className="card">
           <h2 className="mb-2 font-semibold">Глубина очередей</h2>
           <div className="text-sm">
             {data.queues.map((q) => (
-              <div key={q.name} className="flex justify-between border-b py-1">
-                <span className="text-slate-500">{q.name}</span>
-                <span>{q.messages} msg · {q.consumers} consumers</span>
+              <div key={q.name} className="flex justify-between gap-2 border-b py-1">
+                <span className="min-w-0 truncate text-slate-500">{q.name}</span>
+                <span className="shrink-0">{q.messages} msg · {q.consumers}👷</span>
               </div>
             ))}
           </div>

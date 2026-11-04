@@ -11,34 +11,52 @@ export default function Errors() {
 
   return (
     <div>
-      <h1 className="mb-4 text-2xl font-bold">Ошибки и очереди</h1>
+      <h1 className="page-title">Ошибки и очереди</h1>
 
-      <div className="mb-6 rounded-lg border bg-white p-4">
+      <div className="card mb-4 sm:mb-6">
         <h2 className="mb-2 font-semibold">Глубина очередей</h2>
-        <div className="grid grid-cols-3 gap-2 text-sm">
+        <div className="grid grid-cols-1 gap-x-4 gap-y-1 text-sm sm:grid-cols-2 lg:grid-cols-3">
           {(queues?.queues ?? []).map((q) => (
-            <div key={q.name} className="flex justify-between border-b py-1">
-              <span className="text-slate-500">{q.name}</span>
-              <span>{q.messages} / {q.consumers}👷</span>
+            <div key={q.name} className="flex justify-between gap-2 border-b py-1">
+              <span className="min-w-0 truncate text-slate-500">{q.name}</span>
+              <span className="shrink-0">{q.messages} / {q.consumers}👷</span>
             </div>
           ))}
         </div>
       </div>
 
-      <div className="rounded-lg border bg-white p-4">
+      <div className="card">
         <h2 className="mb-2 font-semibold">Упавшие задачи</h2>
-        <table className="w-full text-sm">
+        {/* Телефон: карточки */}
+        <div className="flex flex-col gap-2 md:hidden">
+          {(jobs ?? []).map((j) => (
+            <div key={j.id} className="rounded border border-slate-200 p-3 text-sm">
+              <div className="flex justify-between gap-2">
+                <span className="font-medium">{j.type}</span>
+                <span className="text-xs text-slate-500">попытка {j.attempt}</span>
+              </div>
+              <div className="text-xs text-slate-500">{j.entityType}:{j.entityId.slice(0, 8)}</div>
+              <div className="mt-1 break-words text-red-600">{j.error}</div>
+              <div className="mt-2 flex gap-2">
+                {j.entityType === 'source' && <button className="btn-sm btn-amber flex-1" onClick={() => retrySource.mutate(j.entityId)}>Retry</button>}
+                <button className="btn-sm btn-ghost flex-1" onClick={() => requeue.mutate(j.id)}>Requeue</button>
+              </div>
+            </div>
+          ))}
+          {(!jobs || jobs.length === 0) && <div className="text-slate-400">Ошибок нет 🎉</div>}
+        </div>
+        <table className="hidden w-full text-sm md:table">
           <thead><tr className="border-b text-left text-slate-500"><th className="p-2">Тип</th><th className="p-2">Сущность</th><th className="p-2">Ошибка</th><th className="p-2">Попытка</th><th className="p-2"></th></tr></thead>
           <tbody>
             {(jobs ?? []).map((j) => (
               <tr key={j.id} className="border-b">
                 <td className="p-2">{j.type}</td>
                 <td className="p-2 text-xs">{j.entityType}:{j.entityId.slice(0, 8)}</td>
-                <td className="p-2 text-red-600">{j.error}</td>
+                <td className="break-words p-2 text-red-600">{j.error}</td>
                 <td className="p-2">{j.attempt}</td>
                 <td className="p-2 flex gap-1">
-                  {j.entityType === 'source' && <button className="rounded bg-amber-600 px-2 py-0.5 text-white" onClick={() => retrySource.mutate(j.entityId)}>Retry</button>}
-                  <button className="rounded bg-slate-600 px-2 py-0.5 text-white" onClick={() => requeue.mutate(j.id)}>Requeue</button>
+                  {j.entityType === 'source' && <button className="btn-sm btn-amber" onClick={() => retrySource.mutate(j.entityId)}>Retry</button>}
+                  <button className="btn-sm btn-ghost" onClick={() => requeue.mutate(j.id)}>Requeue</button>
                 </td>
               </tr>
             ))}
