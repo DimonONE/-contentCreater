@@ -1,10 +1,15 @@
 const BASE = '/api/v1';
 
 async function req<T>(path: string, options: RequestInit = {}): Promise<T> {
+  // Content-Type только при наличии тела: Fastify отвечает 500 на пустой application/json.
+  const headers: Record<string, string> = {
+    ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    ...((options.headers as Record<string, string>) ?? {}),
+  };
   const res = await fetch(`${BASE}${path}`, {
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json', ...(options.headers ?? {}) },
     ...options,
+    credentials: 'include',
+    headers,
   });
   if (res.status === 401) {
     if (!location.pathname.startsWith('/login')) location.href = '/login';

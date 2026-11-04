@@ -5,6 +5,8 @@ name: content-move
 x-node-env: &node-env
   NODE_ENV: production
   MOCK_PROVIDERS: ${MOCK_PROVIDERS:-true}
+  # false — внешние API замоканы, но видео реально генерируется/режется/рендерится ffmpeg.
+  MOCK_MEDIA: ${MOCK_MEDIA:-false}
   DATABASE_URL: postgresql://contentmove:contentmove@postgres:5432/contentmove?schema=public
   REDIS_URL: redis://redis:6379
   RABBITMQ_URL: amqp://contentmove:contentmove@rabbitmq:5672
@@ -32,6 +34,7 @@ x-node-env: &node-env
   JWT_SECRET: ${JWT_SECRET:-dev-secret}
   OPERATOR_EMAIL: ${OPERATOR_EMAIL:-operator@example.com}
   OPERATOR_PASSWORD: ${OPERATOR_PASSWORD:-change-me}
+  COOKIE_SECURE: ${COOKIE_SECURE:-false}
   PUBLIC_BASE_URL: http://13.53.174.214
 
 services:

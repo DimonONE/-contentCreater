@@ -47,8 +47,13 @@ export async function handleDub(ctx: WorkerContext): Promise<void> {
   const settings = await loadSettings();
   const origLang = String(ctx.msg.payload.origLang ?? 'en');
 
-  // Кэш: границы не менялись и дорожка уже есть → сразу в рендер.
+  // Кэш: границы не менялись и дорожка уже есть → сразу в рендер
+  // (cut сбрасывает ключи при смене границ). Переход через DUBBING обязателен:
+  // рендер ждёт DUBBING → RENDERING.
   if (variant.dubAudioKey && variant.subtitlesKey) {
+    if (variant.status !== ClipVariantStatus.DUBBING) {
+      await transition(EntityType.CLIP_VARIANT, variant.id, variant.status, ClipVariantStatus.DUBBING, { publisher });
+    }
     await enqueueRender(variant.id);
     await ctx.progress('cache-hit', 100);
     return;

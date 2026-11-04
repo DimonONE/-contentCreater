@@ -67,6 +67,13 @@ export async function handleCut(ctx: WorkerContext): Promise<void> {
     await tx.clip.update({ where: { id: clip.id }, data: { rawKey, rawAudioKey } });
 
     for (const lang of settings.dubbing.targetLanguages) {
+      const hash = boundsHash(clip.id, lang, settings.dubbing.mode, clip.startMs, clip.endMs);
+      const existing = await tx.clipVariant.findUnique({ where: { clipId_lang: { clipId: clip.id, lang } } });
+      // Границы/режим изменились — кэш озвучки и субтитров недействителен (ТЗ 9).
+      const invalidate =
+        existing && existing.boundsHash !== hash
+          ? { dubAudioKey: null, subtitlesKey: null, providerJobId: null, dubMode: settings.dubbing.mode }
+          : {};
       const variant = await tx.clipVariant.upsert({
         where: { clipId_lang: { clipId: clip.id, lang } },
         create: {
@@ -74,11 +81,12 @@ export async function handleCut(ctx: WorkerContext): Promise<void> {
           lang,
           dubMode: settings.dubbing.mode,
           status: ClipVariantStatus.PENDING,
-          boundsHash: boundsHash(clip.id, lang, settings.dubbing.mode, clip.startMs, clip.endMs),
+          boundsHash: hash,
         },
         update: {
           status: ClipVariantStatus.PENDING,
-          boundsHash: boundsHash(clip.id, lang, settings.dubbing.mode, clip.startMs, clip.endMs),
+          boundsHash: hash,
+          ...invalidate,
         },
       });
       // Задача дубляжа (handler сам решит: озвучка или только субтитры, если язык совпал).

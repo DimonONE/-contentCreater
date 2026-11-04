@@ -2,6 +2,7 @@
  * Mock-реализации всех провайдеров (ТЗ 11: MOCK_PROVIDERS=true).
  * Детерминированные, без обращений к внешним сервисам — полный прогон в CI.
  */
+import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import {
@@ -31,6 +32,44 @@ import type {
 async function touch(path: string, content = 'mock'): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, content);
+}
+
+/**
+ * MOCK_MEDIA=false: mock-провайдеры отдают настоящие медиафайлы, сгенерированные ffmpeg,
+ * чтобы нарезка и рендер работали по-настоящему и результат можно было посмотреть.
+ * По умолчанию MOCK_MEDIA = MOCK_PROVIDERS (текстовые заглушки, быстрый прогон в CI).
+ */
+const realMedia = (): boolean => (process.env.MOCK_MEDIA ?? process.env.MOCK_PROVIDERS) !== 'true';
+
+// Длина синтетического исходника совпадает с mock-транскриптом (MockSttProvider).
+const MOCK_SOURCE_S = 600;
+// Синтетическая «озвучка» с запасом: рендер обрезает её по длине клипа.
+const MOCK_DUB_S = 120;
+
+function ffmpeg(args: string[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(process.env.FFMPEG_PATH ?? 'ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...args]);
+    let stderr = '';
+    proc.stderr.on('data', (b: Buffer) => (stderr += b.toString()));
+    proc.on('error', reject);
+    proc.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg ${code}: ${stderr.slice(-500)}`))));
+  });
+}
+
+/** Тестовая таблица со счётчиком кадров и сигналом — точность нарезки видна на глаз. */
+async function synthVideo(path: string): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  await ffmpeg([
+    '-f', 'lavfi', '-i', `testsrc=size=1280x720:rate=25:duration=${MOCK_SOURCE_S}`,
+    '-f', 'lavfi', '-i', `sine=frequency=220:beep_factor=4:duration=${MOCK_SOURCE_S}`,
+    '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '28', '-pix_fmt', 'yuv420p',
+    '-c:a', 'aac', '-b:a', '96k', '-shortest', path,
+  ]);
+}
+
+async function synthTone(path: string, frequency: number): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  await ffmpeg(['-f', 'lavfi', '-i', `sine=frequency=${frequency}:beep_factor=2:duration=${MOCK_DUB_S}`, '-ac', '1', '-ar', '22050', path]);
 }
 
 function hashString(s: string): number {
@@ -95,7 +134,8 @@ export class MockDiscoveryProvider implements DiscoveryProvider {
 export class MockDownloader implements Downloader {
   readonly name = 'mock';
   async download(_url: string, localPath: string): Promise<string> {
-    await touch(localPath, 'MOCK VIDEO');
+    if (realMedia()) await synthVideo(localPath);
+    else await touch(localPath, 'MOCK VIDEO');
     return localPath;
   }
 }
@@ -177,13 +217,15 @@ export class MockDubProvider implements DubProvider {
   }
 
   async pollDubbing(jobId: string, outAudioPath: string): Promise<DubPollResult> {
-    await touch(outAudioPath, 'MOCK DUB AUDIO');
+    if (realMedia()) await synthTone(outAudioPath, 440);
+    else await touch(outAudioPath, 'MOCK DUB AUDIO');
     const srt = `1\n00:00:00,000 --> 00:00:02,000\nПереведённый текст\n\n2\n00:00:02,000 --> 00:00:05,000\nвторая строка субтитров`;
     return { state: 'done', audioPath: outAudioPath, srt, costUnits: 0.25 };
   }
 
   async synthesizeVoiceover(params: { outAudioPath: string }): Promise<{ costUnits: number }> {
-    await touch(params.outAudioPath, 'MOCK TTS AUDIO');
+    if (realMedia()) await synthTone(params.outAudioPath, 660);
+    else await touch(params.outAudioPath, 'MOCK TTS AUDIO');
     return { costUnits: 0.2 };
   }
 }

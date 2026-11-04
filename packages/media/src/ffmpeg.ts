@@ -1,9 +1,10 @@
 /**
  * Обёртки ffmpeg/ffprobe (ТЗ 6.2, 6.4). Прогресс читается из `-progress pipe:1`.
  *
- * При MOCK_PROVIDERS=true (или отсутствии ffmpeg) операции создают
+ * При MOCK_MEDIA=true (по умолчанию = MOCK_PROVIDERS) операции создают
  * placeholder-файлы и синтетические метаданные, чтобы полный прогон пайплайна
- * проходил в CI без реальных медиа.
+ * проходил в CI без реальных медиа. MOCK_MEDIA=false + MOCK_PROVIDERS=true —
+ * внешние API замоканы, но ffmpeg работает по-настоящему (видно реальные ролики).
  */
 import { spawn } from 'node:child_process';
 import { mkdir, stat, writeFile } from 'node:fs/promises';
@@ -12,7 +13,7 @@ import type { CropMode, MediaInfo } from '@content-move/shared';
 
 const FFMPEG = process.env.FFMPEG_PATH ?? 'ffmpeg';
 const FFPROBE = process.env.FFPROBE_PATH ?? 'ffprobe';
-const MOCK = process.env.MOCK_PROVIDERS === 'true';
+const MOCK = (process.env.MOCK_MEDIA ?? process.env.MOCK_PROVIDERS) === 'true';
 
 export type ProgressCb = (percent: number) => void;
 
@@ -138,6 +139,32 @@ export interface RenderParams {
   onProgress?: ProgressCb;
 }
 
+const HOOK_FONT_SIZE = 64;
+const HOOK_LINE_HEIGHT = 80;
+// ~26 символов кириллицы при 64 px укладываются в 1080 px с полями.
+const HOOK_LINE_CHARS = 26;
+
+/** Перенос по словам; слово длиннее лимита остаётся целым на своей строке. */
+export function wrapText(text: string, maxChars: number): string[] {
+  const lines: string[] = [];
+  let cur = '';
+  for (const word of text.trim().split(/\s+/)) {
+    if (cur && cur.length + 1 + word.length > maxChars) {
+      lines.push(cur);
+      cur = word;
+    } else {
+      cur = cur ? `${cur} ${word}` : word;
+    }
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+
+/** Экранирование для значения text='…' в drawtext (внутри кавычек запятые безопасны). */
+function escapeDrawtext(text: string): string {
+  return text.replace(/:/g, '\\:').replace(/'/g, '’');
+}
+
 /** Проход 2 (render): сведение с дорожкой, субтитры, хук-текст, loudnorm, превью. */
 export async function render(params: RenderParams): Promise<void> {
   if (MOCK) {
@@ -150,17 +177,21 @@ export async function render(params: RenderParams): Promise<void> {
   const filters: string[] = [];
   if (params.subtitlesPath) filters.push(`subtitles='${params.subtitlesPath.replace(/\\/g, '/')}'`);
   if (params.hookText) {
-    const safe = params.hookText.replace(/:/g, '\\:').replace(/'/g, "’");
     // drawtext использует fontconfig по умолчанию; на системах без него (напр. Windows)
     // это приводит к падению. Передаём явный fontfile через DRAWTEXT_FONT.
     const font = process.env.DRAWTEXT_FONT;
     const fontArg = font
       ? `fontfile='${font.replace(/\\/g, '/').replace(/:/g, '\\:')}':`
       : '';
-    filters.push(
-      `drawtext=${fontArg}text='${safe}':fontsize=64:fontcolor=white:borderw=4:bordercolor=black:` +
-        `x=(w-text_w)/2:y=120:enable='lt(t,3)'`,
-    );
+    // drawtext не переносит строки: режем по словам и центрируем каждую строку отдельно,
+    // иначе длинный хук уходит за края кадра 1080 px.
+    wrapText(params.hookText, HOOK_LINE_CHARS).forEach((line, i) => {
+      const safe = escapeDrawtext(line);
+      filters.push(
+        `drawtext=${fontArg}text='${safe}':fontsize=${HOOK_FONT_SIZE}:fontcolor=white:borderw=4:bordercolor=black:` +
+          `x=(w-text_w)/2:y=${120 + i * HOOK_LINE_HEIGHT}:enable='lt(t,3)'`,
+      );
+    });
   }
   const vf = filters.length ? ['-vf', filters.join(',')] : [];
   await runFfmpeg(
@@ -173,6 +204,7 @@ export async function render(params: RenderParams): Promise<void> {
       '-pix_fmt', 'yuv420p',
       '-c:a', 'aac', '-ar', '48000', '-b:a', '192k',
       '-movflags', '+faststart',
+      '-t', (params.durationMs / 1000).toFixed(3),
       params.outFinal,
     ],
     params.durationMs,

@@ -110,6 +110,11 @@ export async function acquirePublishGuard(publicationId: string, ttlSec = 3600):
   return res === 'OK';
 }
 
+/** Снять защиту, если загрузка сорвалась до того, как платформа приняла ролик. */
+export async function releasePublishGuard(publicationId: string): Promise<void> {
+  await getRedis().del(`publish:${publicationId}`);
+}
+
 // ─── Прогресс (progress:{jobId}) ────────────────────────────────────────────
 export async function setProgress(jobId: string, step: string, percent: number): Promise<void> {
   await getRedis().hset(`progress:${jobId}`, { step, percent: String(percent) });

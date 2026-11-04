@@ -5,6 +5,7 @@ import {
   bulkSourceDto,
   createSourceDto,
   EntityType,
+  JobStatus,
   JobType,
   patchSourceDto,
   Platform,
@@ -117,10 +118,13 @@ export class SourcesController {
 
     if (dto.status === 'APPROVED') {
       const fresh = await prisma.sourceVideo.findUnique({ where: { id } });
-      await transition(EntityType.SOURCE, id, fresh!.status, SourceStatus.APPROVED, { publisher: publishEvent });
-      if (rightsConfirmed(fresh!.rightsStatus)) {
-        await enqueueJob(Queue.SOURCE_DOWNLOAD, JobType.DOWNLOAD, 'source', id);
+      if (fresh!.status !== SourceStatus.APPROVED) {
+        await transition(EntityType.SOURCE, id, fresh!.status, SourceStatus.APPROVED, { publisher: publishEvent });
       }
+      await this.startDownloadIfReady(id);
+    } else if (dto.rightsStatus) {
+      // Права проставили у уже одобренного источника — запускаем загрузку.
+      await this.startDownloadIfReady(id);
     } else if (dto.status === 'REJECTED') {
       await transition(EntityType.SOURCE, id, src.status, SourceStatus.REJECTED, { publisher: publishEvent });
     }
@@ -141,16 +145,25 @@ export class SourcesController {
       for (const s of sources) {
         if (s.status === SourceStatus.DISCOVERED || s.status === SourceStatus.REJECTED) {
           await transition(EntityType.SOURCE, s.id, s.status, SourceStatus.APPROVED, { publisher: publishEvent }).catch(() => undefined);
-          const fresh = await prisma.sourceVideo.findUnique({ where: { id: s.id } });
-          if (fresh && rightsConfirmed(fresh.rightsStatus)) {
-            await enqueueJob(Queue.SOURCE_DOWNLOAD, JobType.DOWNLOAD, 'source', s.id);
-          }
         }
+        await this.startDownloadIfReady(s.id);
       }
+    } else if (dto.rightsStatus) {
+      for (const id of dto.ids) await this.startDownloadIfReady(id);
     } else if (dto.status === 'REJECTED') {
       await prisma.sourceVideo.updateMany({ where: { id: { in: dto.ids } }, data: { status: SourceStatus.REJECTED } });
     }
     return { ok: true, count: dto.ids.length };
+  }
+
+  /** Ставит загрузку, если источник одобрен, права подтверждены и загрузка ещё не стоит в очереди. */
+  private async startDownloadIfReady(id: string): Promise<void> {
+    const src = await prisma.sourceVideo.findUnique({ where: { id } });
+    if (!src || src.status !== SourceStatus.APPROVED || !rightsConfirmed(src.rightsStatus)) return;
+    const pending = await prisma.job.findFirst({
+      where: { entityId: id, type: JobType.DOWNLOAD, status: { in: [JobStatus.QUEUED, JobStatus.RUNNING] } },
+    });
+    if (!pending) await enqueueJob(Queue.SOURCE_DOWNLOAD, JobType.DOWNLOAD, 'source', id);
   }
 
   @Post(':id/retry')

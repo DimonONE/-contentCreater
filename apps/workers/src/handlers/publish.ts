@@ -7,7 +7,7 @@
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { decryptToken, prisma, transition } from '@content-move/db';
-import { acquirePublishGuard, type WorkerContext } from '@content-move/queue';
+import { acquirePublishGuard, releasePublishGuard, type WorkerContext } from '@content-move/queue';
 import {
   EntityType,
   ErrorCode,
@@ -37,47 +37,67 @@ export async function handlePublish(ctx: WorkerContext): Promise<void> {
   const guard = await acquirePublishGuard(pub.id);
   if (!guard) return; // уже обрабатывается/опубликована
 
-  // Блокировка без подтверждённых прав — всегда (ТЗ 2).
-  if (!rightsConfirmed(pub.variant.clip.source.rightsStatus)) {
-    await transition(EntityType.PUBLICATION, pub.id, pub.status, PublicationStatus.FAILED, {
-      data: { errorCode: ErrorCode.RIGHTS_NOT_CONFIRMED, errorMessage: 'Права не подтверждены' },
-      publisher,
+  // Пока платформа не приняла ролик, повтор безопасен: при любой ошибке снимаем защиту,
+  // иначе ретрай увидит guard, молча выйдет, а публикация навсегда зависнет в UPLOADING.
+  let result: { externalId: string; url: string };
+  try {
+    // Блокировка без подтверждённых прав — всегда (ТЗ 2).
+    if (!rightsConfirmed(pub.variant.clip.source.rightsStatus)) {
+      await transition(EntityType.PUBLICATION, pub.id, pub.status, PublicationStatus.FAILED, {
+        data: { errorCode: ErrorCode.RIGHTS_NOT_CONFIRMED, errorMessage: 'Права не подтверждены' },
+        publisher,
+      });
+      throw WorkerError.fatal(ErrorCode.RIGHTS_NOT_CONFIRMED, 'Публикация без подтверждённых прав запрещена');
+    }
+
+    if (!pub.variant.finalKey) throw WorkerError.fatal(ErrorCode.UNKNOWN, 'нет финального файла');
+    if (!pub.account.accessTokenEnc) throw WorkerError.fatal(ErrorCode.TOKEN_REVOKED, 'нет токена аккаунта');
+
+    // Подготовка до смены статуса: сбой здесь оставляет публикацию в QUEUED.
+    let accessToken: string;
+    try {
+      accessToken = decryptToken(pub.account.accessTokenEnc);
+    } catch {
+      throw WorkerError.fatal(
+        ErrorCode.TOKEN_REVOKED,
+        'Не удалось расшифровать токен аккаунта (сменился ENCRYPTION_KEY?) — переподключите аккаунт',
+      );
+    }
+    const localFile = join(tmpdir(), `cm-pub-${pub.id}.mp4`);
+    await downloadFile(pub.variant.finalKey, localFile);
+
+    // Ретрай после сорванной загрузки приходит уже в UPLOADING.
+    if (pub.status !== PublicationStatus.UPLOADING) {
+      await transition(EntityType.PUBLICATION, pub.id, pub.status, PublicationStatus.UPLOADING, {
+        data: { attempt: pub.attempt + 1 },
+        publisher,
+      });
+    }
+    await ctx.progress('upload', 20);
+
+    const pb = getPublisher(pub.account.platform);
+
+    // TikTok: creator info перед постом (ТЗ 6.6).
+    if (pub.account.platform === Platform.TIKTOK && pb.getCreatorInfo) {
+      await pb.getCreatorInfo(accessToken);
+    }
+
+    result = await pb.publish({
+      platform: pub.account.platform,
+      accountExternalId: pub.account.externalId,
+      accessToken,
+      videoPath: localFile,
+      title: pub.title,
+      description: pub.description,
+      hashtags: pub.hashtags,
+      privacy: pub.privacy,
+      isAiGenerated: true,
+      publishAt: null,
     });
-    throw WorkerError.fatal(ErrorCode.RIGHTS_NOT_CONFIRMED, 'Публикация без подтверждённых прав запрещена');
+  } catch (err) {
+    await releasePublishGuard(pub.id);
+    throw err;
   }
-
-  if (!pub.variant.finalKey) throw WorkerError.fatal(ErrorCode.UNKNOWN, 'нет финального файла');
-  if (!pub.account.accessTokenEnc) throw WorkerError.fatal(ErrorCode.TOKEN_REVOKED, 'нет токена аккаунта');
-
-  await transition(EntityType.PUBLICATION, pub.id, pub.status, PublicationStatus.UPLOADING, {
-    data: { attempt: pub.attempt + 1 },
-    publisher,
-  });
-  await ctx.progress('upload', 20);
-
-  const accessToken = decryptToken(pub.account.accessTokenEnc);
-  const localFile = join(tmpdir(), `cm-pub-${pub.id}.mp4`);
-  await downloadFile(pub.variant.finalKey, localFile);
-
-  const pb = getPublisher(pub.account.platform);
-
-  // TikTok: creator info перед постом (ТЗ 6.6).
-  if (pub.account.platform === Platform.TIKTOK && pb.getCreatorInfo) {
-    await pb.getCreatorInfo(accessToken);
-  }
-
-  const result = await pb.publish({
-    platform: pub.account.platform,
-    accountExternalId: pub.account.externalId,
-    accessToken,
-    videoPath: localFile,
-    title: pub.title,
-    description: pub.description,
-    hashtags: pub.hashtags,
-    privacy: pub.privacy,
-    isAiGenerated: true,
-    publishAt: null,
-  });
   await ctx.progress('processing', 70);
 
   await prisma.publication.update({

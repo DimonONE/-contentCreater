@@ -5,7 +5,7 @@
 import { randomBytes, scryptSync } from 'node:crypto';
 import { DEFAULT_SETTINGS } from '@content-move/shared';
 import { prisma } from './client.js';
-import { encryptToken } from './crypto.js';
+import { decryptToken, encryptToken } from './crypto.js';
 
 function hashPassword(password: string): string {
   const salt = randomBytes(16).toString('hex');
@@ -37,6 +37,20 @@ async function main(): Promise<void> {
   ] as const;
 
   for (const a of accounts) {
+    // Демо-аккаунт уже есть, но его токены зашифрованы другим ENCRYPTION_KEY
+    // (ключ сменили после первого seed) — перешифровываем, иначе публикация падает.
+    const existing = await prisma.platformAccount.findUnique({
+      where: { platform_externalId: { platform: a.platform, externalId: a.externalId } },
+    });
+    let staleTokens = false;
+    if (existing?.accessTokenEnc) {
+      try {
+        decryptToken(existing.accessTokenEnc);
+      } catch {
+        staleTokens = true;
+      }
+    }
+
     await prisma.platformAccount.upsert({
       where: { platform_externalId: { platform: a.platform, externalId: a.externalId } },
       create: {
@@ -52,7 +66,12 @@ async function main(): Promise<void> {
         status: 'ACTIVE',
         auditMode: 'PRIVATE_ONLY',
       },
-      update: {},
+      update: staleTokens
+        ? {
+            accessTokenEnc: encryptToken('mock-access-token'),
+            refreshTokenEnc: encryptToken('mock-refresh-token'),
+          }
+        : {},
     });
   }
 
