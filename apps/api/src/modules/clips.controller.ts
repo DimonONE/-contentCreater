@@ -80,7 +80,12 @@ export class ClipsController {
       validateBounds(dto.startMs ?? clip.startMs, dto.endMs ?? clip.endMs, clip.source.durationS);
     }
 
-    if (dto.startMs !== undefined || dto.endMs !== undefined || dto.title || dto.hookText || dto.cropMode) {
+    if (dto.music && !['auto', 'none'].includes(dto.music)) {
+      const track = await prisma.musicTrack.findUnique({ where: { id: dto.music } });
+      if (!track?.fileKey) throw new BadRequestException('Трек не найден в библиотеке');
+    }
+
+    if (dto.startMs !== undefined || dto.endMs !== undefined || dto.title || dto.hookText || dto.cropMode || dto.music || dto.musicMix) {
       await prisma.clip.update({
         where: { id },
         data: {
@@ -89,6 +94,8 @@ export class ClipsController {
           title: dto.title ?? undefined,
           hookText: dto.hookText ?? undefined,
           cropMode: dto.cropMode ?? undefined,
+          music: dto.music ?? undefined,
+          musicMix: dto.musicMix ?? undefined,
         },
       });
     }

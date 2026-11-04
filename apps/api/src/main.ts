@@ -8,7 +8,7 @@ import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify
 import fastifyCookie from '@fastify/cookie';
 import { assertTopology } from '@content-move/queue';
 import { AppModule } from './app.module.js';
-import { PROOF_MAX_BYTES } from './common/upload.js';
+import { MUSIC_MAX_BYTES } from './modules/music.controller.js';
 
 // Prisma отдаёт BigInt (views и т.п.) — сериализуем в number для JSON-ответов.
 (BigInt.prototype as unknown as { toJSON: () => number }).toJSON = function () {
@@ -23,11 +23,12 @@ async function bootstrap(): Promise<void> {
 
   await app.register(fastifyCookie as never);
 
-  // Загрузка файлов (доказательства прав) сырым телом — без multipart-зависимостей.
+  // Загрузка файлов (доказательства прав, музыка) сырым телом — без multipart-зависимостей.
+  // Общий потолок — самый большой из лимитов; конкретные лимиты проверяют обработчики.
   app
     .getHttpAdapter()
     .getInstance()
-    .addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: PROOF_MAX_BYTES }, (_req, body, done) =>
+    .addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: MUSIC_MAX_BYTES }, (_req, body, done) =>
       done(null, body),
     );
   app.setGlobalPrefix('api/v1', { exclude: ['health', 'ready'] });

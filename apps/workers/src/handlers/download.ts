@@ -2,7 +2,6 @@
  * worker-download (ТЗ 6.2): скачивание источника в S3 + ffprobe.
  * Вход — source в APPROVED с подтверждёнными правами; иначе RIGHTS_NOT_CONFIRMED.
  */
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { prisma, transition } from '@content-move/db';
 import { loadSettings, type WorkerContext } from '@content-move/queue';
@@ -32,17 +31,19 @@ export async function handleDownload(ctx: WorkerContext): Promise<void> {
     throw WorkerError.fatal(ErrorCode.RIGHTS_NOT_CONFIRMED, 'Права на источник не подтверждены');
   }
 
-  if (src.status !== SourceStatus.APPROVED && src.status !== SourceStatus.FAILED) {
-    // Идемпотентность: уже обработан.
-    return;
-  }
+  // DOWNLOADING — прошлая попытка умерла посреди загрузки (мы под локом сущности):
+  // продолжаем, а не выходим молча — иначе источник навсегда застрянет.
+  const resumable: SourceStatus[] = [SourceStatus.APPROVED, SourceStatus.FAILED, SourceStatus.DOWNLOADING];
+  if (!resumable.includes(src.status)) return; // идемпотентность: уже скачан
 
-  await transition(EntityType.SOURCE, src.id, src.status, SourceStatus.DOWNLOADING, { publisher });
+  if (src.status !== SourceStatus.DOWNLOADING) {
+    await transition(EntityType.SOURCE, src.id, src.status, SourceStatus.DOWNLOADING, { publisher });
+  }
   await ctx.progress('download', 10);
 
   const settings = await loadSettings();
-  const local = join(tmpdir(), `cm-${src.id}.mp4`);
-  const downloader = getDownloader();
+  const local = join(ctx.tmpDir, `cm-${src.id}.mp4`);
+  const downloader = getDownloader(src.platform, src.url);
   await downloader.download(src.url, local, settings.clipping.clipMaxSeconds > 0 ? 7200 : 7200);
   await ctx.progress('probe', 70);
 

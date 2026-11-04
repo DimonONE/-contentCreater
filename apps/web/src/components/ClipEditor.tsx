@@ -5,6 +5,9 @@ import { fmtTime, useMediaUrl } from '../lib/media.js';
 
 interface ClipLike {
   id: string;
+  music?: string;
+  musicMix?: string;
+  cropMode?: string;
   startMs: number;
   endMs: number;
   title: string;
@@ -36,6 +39,12 @@ export function ClipEditor({ clip, source, mode, onDone }: { clip: ClipLike; sou
   const [title, setTitle] = useState(clip.title);
   const [hook, setHook] = useState(clip.hookText);
   const [playingFragment, setPlayingFragment] = useState(false);
+  const [music, setMusic] = useState(clip.music ?? 'auto');
+  const [musicMix, setMusicMix] = useState(clip.musicMix ?? 'duck');
+  const [cropMode, setCropMode] = useState(clip.cropMode ?? 'blur_fill');
+  const cropChanged = cropMode !== (clip.cropMode ?? 'blur_fill');
+  const { data: tracks } = useQuery({ queryKey: ['music'], queryFn: () => api.get<any[]>('/music'), staleTime: 60_000 });
+  const musicChanged = music !== (clip.music ?? 'auto') || musicMix !== (clip.musicMix ?? 'duck');
 
   const maxS = source.durationS || Infinity;
   const length = end - start;
@@ -105,6 +114,8 @@ export function ClipEditor({ clip, source, mode, onDone }: { clip: ClipLike; sou
     ...(boundsChanged ? { startMs: Math.round(start * 1000), endMs: Math.round(end * 1000) } : {}),
     ...(title !== clip.title ? { title } : {}),
     ...(hook !== clip.hookText ? { hookText: hook } : {}),
+    ...(musicChanged ? { music, musicMix } : {}),
+    ...(cropChanged ? { cropMode } : {}),
   });
   const done = () => {
     qc.invalidateQueries();
@@ -176,6 +187,37 @@ export function ClipEditor({ clip, source, mode, onDone }: { clip: ClipLike; sou
         <input className="input mt-1" maxLength={120} value={hook} onChange={(e) => setHook(e.target.value)} />
       </label>
 
+      <label className="text-sm">
+        <span className="text-slate-500">Кадрирование 9:16</span>
+        <select className="input mt-1" value={cropMode} onChange={(e) => setCropMode(e.target.value)}>
+          <option value="blur_fill">Весь кадр на размытом фоне</option>
+          <option value="center_crop">Обрезать по центру (крупнее, края теряются)</option>
+          <option value="fit_letterbox">Весь кадр, чёрные поля</option>
+        </select>
+      </label>
+
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <label className="text-sm">
+          <span className="text-slate-500">Фоновая музыка</span>
+          <select className="input mt-1" value={music} onChange={(e) => setMusic(e.target.value)}>
+            <option value="auto">Авто (по настройкам)</option>
+            <option value="none">Без музыки</option>
+            {(tracks ?? [])
+              .filter((t) => t.enabled && t.fileKey)
+              .map((t) => (
+                <option key={t.id} value={t.id}>{t.title} — {t.artist}</option>
+              ))}
+          </select>
+        </label>
+        <label className="text-sm">
+          <span className="text-slate-500">Звук</span>
+          <select className="input mt-1" value={musicMix} onChange={(e) => setMusicMix(e.target.value)} disabled={music === 'none'}>
+            <option value="duck">Музыка под звуком клипа</option>
+            <option value="replace">Только музыка (монтаж, без субтитров)</option>
+          </select>
+        </label>
+      </div>
+
       {error && <div className="text-sm text-red-600">{error.message}</div>}
 
       {mode === 'review' ? (
@@ -186,7 +228,7 @@ export function ClipEditor({ clip, source, mode, onDone }: { clip: ClipLike; sou
         </div>
       ) : (
         <button className="btn btn-blue" disabled={busy || length <= 0} onClick={() => saveAndRender.mutate()}>
-          {boundsChanged ? 'Сохранить и перерендерить' : 'Перерендерить с новыми текстами'}
+          {boundsChanged || cropChanged ? 'Сохранить и перерендерить' : musicChanged ? 'Перерендерить с новой музыкой' : 'Перерендерить с новыми текстами'}
         </button>
       )}
     </div>

@@ -15,7 +15,7 @@ import {
   scoreCandidate,
   SourceStatus,
 } from '@content-move/shared';
-import { getDiscoveryProvider } from '@content-move/providers';
+import { getDiscoveryProvider, resolveDirectMediaUrl } from '@content-move/providers';
 import { enqueueJob } from '../common/enqueue.js';
 import { parseOrThrow } from '../common/zod.pipe.js';
 import { startDownloadIfReady } from '../common/sources.js';
@@ -52,8 +52,10 @@ export class SourcesController {
   async create(@Body() body: unknown) {
     const dto = parseOrThrow(createSourceDto, body);
     const url = dto.url!;
-    const provider = getDiscoveryProvider(url.includes('tiktok') ? Platform.TIKTOK : Platform.YOUTUBE);
-    const candidate = await provider.resolveUrl(url);
+    // Прямая ссылка на файл — без API площадок (работает и на заглушках).
+    const candidate =
+      resolveDirectMediaUrl(url) ??
+      (await getDiscoveryProvider(url.includes('tiktok') ? Platform.TIKTOK : Platform.YOUTUBE).resolveUrl(url));
     if (!candidate) throw new BadRequestException('Не удалось разобрать ссылку');
 
     const score = scoreCandidate(

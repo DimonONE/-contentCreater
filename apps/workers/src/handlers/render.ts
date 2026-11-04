@@ -3,7 +3,6 @@
  * дорожкой, вшитые субтитры ASS, хук-текст первые 3 с, loudnorm, превью.
  * Вариант → READY; когда все варианты клипа READY — клип → READY.
  */
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { prisma, transition } from '@content-move/db';
 import { type WorkerContext, loadSettings } from '@content-move/queue';
@@ -12,6 +11,8 @@ import {
   ClipVariantStatus,
   EntityType,
   ErrorCode,
+  MusicMix,
+  pickMusicTrack,
   WorkerError,
 } from '@content-move/shared';
 import { downloadFile, keys, render, uploadFile } from '@content-move/media';
@@ -27,32 +28,50 @@ export async function handleRender(ctx: WorkerContext): Promise<void> {
   if (variant.status === ClipVariantStatus.READY && variant.finalKey) return; // идемпотентность
 
   const settings = await loadSettings();
-  await transition(EntityType.CLIP_VARIANT, variant.id, variant.status, ClipVariantStatus.RENDERING, {
-    publisher,
-  });
+  // RENDERING — повтор после сбоя прошлой попытки: переход уже сделан.
+  if (variant.status !== ClipVariantStatus.RENDERING) {
+    await transition(EntityType.CLIP_VARIANT, variant.id, variant.status, ClipVariantStatus.RENDERING, {
+      publisher,
+    });
+  }
   await ctx.progress('render', 10);
 
-  const rawVideo = join(tmpdir(), `cm-rv-${variant.id}.mp4`);
-  const dubAudio = join(tmpdir(), `cm-da-${variant.id}.wav`);
-  const subs = join(tmpdir(), `cm-subs-${variant.id}.ass`);
-  const outFinal = join(tmpdir(), `cm-final-${variant.id}.mp4`);
-  const outThumb = join(tmpdir(), `cm-thumb-${variant.id}.jpg`);
+  const rawVideo = join(ctx.tmpDir, `cm-rv-${variant.id}.mp4`);
+  const dubAudio = join(ctx.tmpDir, `cm-da-${variant.id}.wav`);
+  const subs = join(ctx.tmpDir, `cm-subs-${variant.id}.ass`);
+  const outFinal = join(ctx.tmpDir, `cm-final-${variant.id}.mp4`);
+  const outThumb = join(ctx.tmpDir, `cm-thumb-${variant.id}.jpg`);
+
+  // Фоновая музыка: явный трек клипа или авто по настроению (стабильно для клипа).
+  const tracks = await prisma.musicTrack.findMany({ where: { enabled: true } });
+  const track = pickMusicTrack(variant.clip.music, tracks, settings.music, variant.clipId);
+  const replaceAudio = Boolean(track) && variant.clip.musicMix === MusicMix.REPLACE;
+  // Монтаж «только музыка» — речи нет, субтитры не нужны.
+  const withSubtitles = settings.clipping.subtitles && Boolean(variant.subtitlesKey) && !replaceAudio;
+  const musicPath = join(ctx.tmpDir, `cm-music-${variant.id}`);
 
   await downloadFile(keys.rawClip(variant.clipId), rawVideo);
   await downloadFile(variant.dubAudioKey, dubAudio);
-  if (settings.clipping.subtitles && variant.subtitlesKey) {
-    await downloadFile(variant.subtitlesKey, subs);
-  }
+  if (withSubtitles) await downloadFile(variant.subtitlesKey!, subs);
+  if (track?.fileKey) await downloadFile(track.fileKey, musicPath);
 
   await render({
     rawVideo,
     dubAudio,
-    subtitlesPath: settings.clipping.subtitles && variant.subtitlesKey ? subs : undefined,
+    subtitlesPath: withSubtitles ? subs : undefined,
     hookText: settings.clipping.hookText ? variant.clip.hookText : undefined,
     logoPath: settings.clipping.logoKey,
     outFinal,
     outThumbnail: outThumb,
     durationMs: variant.clip.endMs - variant.clip.startMs,
+    music: track
+      ? {
+          path: musicPath,
+          mix: replaceAudio ? 'replace' : 'duck',
+          volumeDb: replaceAudio ? settings.music.replaceVolumeDb : settings.music.duckVolumeDb,
+          fadeOutS: settings.music.fadeOutS,
+        }
+      : undefined,
     onProgress: (p) => void ctx.progress('render', 10 + Math.round(p * 0.8)),
   });
 
@@ -64,7 +83,7 @@ export async function handleRender(ctx: WorkerContext): Promise<void> {
 
   await prisma.clipVariant.update({
     where: { id: variant.id },
-    data: { finalKey, thumbnailKey: thumbKey },
+    data: { finalKey, thumbnailKey: thumbKey, musicTrackId: track?.id ?? null },
   });
   await transition(EntityType.CLIP_VARIANT, variant.id, ClipVariantStatus.RENDERING, ClipVariantStatus.READY, {
     publisher,

@@ -72,7 +72,7 @@ export class PublicationsController {
     const pub = await prisma.publication.findUnique({ where: { id } });
     if (!pub) throw new NotFoundException();
     // Перенос/отмена возможны только до QUEUED (ТЗ 5).
-    if (dto.status === 'CANCELLED' || dto.scheduledAt) {
+    if (dto.status || dto.scheduledAt) {
       const locked: PublicationStatus[] = [
         PublicationStatus.QUEUED,
         PublicationStatus.UPLOADING,
@@ -85,6 +85,14 @@ export class PublicationsController {
     }
     if (dto.status === 'CANCELLED') {
       await transition(EntityType.PUBLICATION, id, pub.status, PublicationStatus.CANCELLED, { publisher: publishEvent });
+    } else if (dto.status === 'DRAFT' && pub.status !== PublicationStatus.DRAFT) {
+      // Снять с расписания: диспетчер берёт только SCHEDULED, время остаётся для возврата.
+      await transition(EntityType.PUBLICATION, id, pub.status, PublicationStatus.DRAFT, { publisher: publishEvent });
+    } else if (dto.status === 'SCHEDULED' && pub.status !== PublicationStatus.SCHEDULED) {
+      const when = dto.scheduledAt ? new Date(dto.scheduledAt) : pub.scheduledAt;
+      if (!when) throw new BadRequestException('Укажите время публикации');
+      if (when.getTime() < Date.now() - 60_000) throw new BadRequestException('Время уже прошло — выберите новое');
+      await transition(EntityType.PUBLICATION, id, pub.status, PublicationStatus.SCHEDULED, { publisher: publishEvent });
     }
     return prisma.publication.update({
       where: { id },

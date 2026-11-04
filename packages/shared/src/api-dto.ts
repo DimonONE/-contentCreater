@@ -5,6 +5,9 @@ import { z } from 'zod';
 import {
   ChannelScope,
   CropMode,
+  MusicLicense,
+  MusicMix,
+  MusicMood,
   Language,
   LicenseFilter,
   Platform,
@@ -84,6 +87,24 @@ export const patchAllowedChannelDto = z.object({
   note: z.string().max(1000).optional(),
 });
 
+export const createMusicTrackDto = z.object({
+  title: z.string().min(1).max(200),
+  artist: z.string().min(1).max(200),
+  license: z.nativeEnum(MusicLicense),
+  sourceUrl: z.string().url().optional(),
+  mood: z.nativeEnum(MusicMood).default(MusicMood.EPIC),
+  /** Прямая ссылка на аудиофайл — сервер скачает сам (иначе загрузка файлом). */
+  fileUrl: z.string().url().optional(),
+});
+export type CreateMusicTrackDto = z.infer<typeof createMusicTrackDto>;
+
+export const patchMusicTrackDto = z.object({
+  title: z.string().min(1).max(200).optional(),
+  artist: z.string().min(1).max(200).optional(),
+  mood: z.nativeEnum(MusicMood).optional(),
+  enabled: z.boolean().optional(),
+});
+
 export const patchClipDto = z.object({
   status: z.enum(['APPROVED', 'DISCARDED']).optional(),
   startMs: z.number().int().nonnegative().optional(),
@@ -91,6 +112,9 @@ export const patchClipDto = z.object({
   title: z.string().max(100).optional(),
   hookText: z.string().max(120).optional(),
   cropMode: z.nativeEnum(CropMode).optional(),
+  /** auto | none | id трека */
+  music: z.string().min(1).max(64).optional(),
+  musicMix: z.nativeEnum(MusicMix).optional(),
 });
 export type PatchClipDto = z.infer<typeof patchClipDto>;
 
@@ -120,7 +144,8 @@ export const patchPublicationDto = z.object({
   title: z.string().optional(),
   description: z.string().optional(),
   hashtags: z.array(z.string()).optional(),
-  status: z.literal('CANCELLED').optional(),
+  /** CANCELLED — отмена; DRAFT — снять с расписания (время сохраняется); SCHEDULED — вернуть. */
+  status: z.enum(['CANCELLED', 'DRAFT', 'SCHEDULED']).optional(),
 });
 export type PatchPublicationDto = z.infer<typeof patchPublicationDto>;
 

@@ -44,6 +44,11 @@ function PublicationSheet({ pub, onClose }: { pub: any | null; onClose: () => vo
   const move = useMutation({ mutationFn: (scheduledAt: string) => api.patch(`/publications/${pub.id}`, { scheduledAt }), onSuccess: done });
   const publishNow = useMutation({ mutationFn: () => api.post(`/publications/${pub.id}/publish-now`), onSuccess: done });
   const cancel = useMutation({ mutationFn: () => api.patch(`/publications/${pub.id}`, { status: 'CANCELLED' }), onSuccess: done });
+  const setStatus = useMutation({
+    mutationFn: (status: 'DRAFT' | 'SCHEDULED') =>
+      api.patch(`/publications/${pub.id}`, { status, ...(status === 'SCHEDULED' && when ? { scheduledAt: new Date(when).toISOString() } : {}) }),
+    onSuccess: done,
+  });
   const saveTexts = useMutation({
     mutationFn: () =>
       api.patch(`/publications/${pub.id}`, {
@@ -57,7 +62,7 @@ function PublicationSheet({ pub, onClose }: { pub: any | null; onClose: () => vo
   if (!pub) return null;
   const editable = EDITABLE.includes(pub.status);
   const value = when || (pub.scheduledAt ? toLocalInput(new Date(pub.scheduledAt)) : '');
-  const error = (move.error ?? publishNow.error ?? cancel.error ?? saveTexts.error) as Error | null;
+  const error = (move.error ?? publishNow.error ?? cancel.error ?? saveTexts.error ?? setStatus.error) as Error | null;
   const textsChanged = title !== (pub.title ?? '') || description !== (pub.description ?? '') || hashtags !== (pub.hashtags ?? []).join(' ');
 
   return (
@@ -89,6 +94,15 @@ function PublicationSheet({ pub, onClose }: { pub: any | null; onClose: () => vo
               <button className="btn btn-dark" disabled={!textsChanged || saveTexts.isPending} onClick={() => saveTexts.mutate()}>Сохранить тексты</button>
             </div>
           </details>
+          {pub.status === 'SCHEDULED' ? (
+            <button className="btn btn-ghost w-full" disabled={setStatus.isPending} onClick={() => setStatus.mutate('DRAFT')}>
+              Снять с расписания (в черновик)
+            </button>
+          ) : (
+            <button className="btn btn-green w-full" disabled={setStatus.isPending} onClick={() => setStatus.mutate('SCHEDULED')}>
+              Запланировать на {when ? 'выбранное' : 'указанное'} время
+            </button>
+          )}
           <button className="btn btn-ghost w-full text-red-600" disabled={cancel.isPending} onClick={() => cancel.mutate()}>
             Отменить публикацию
           </button>
@@ -164,7 +178,8 @@ export default function Calendar() {
       id: p.id,
       title: `${p.account?.platform ?? ''} · ${p.title || 'пост'} [${p.status}]`,
       start: p.scheduledAt,
-      backgroundColor: COLORS[p.account?.platform] ?? '#64748b',
+      // Черновик (снят с расписания) — серым: в срок не уйдёт.
+      backgroundColor: p.status === 'DRAFT' ? '#94a3b8' : (COLORS[p.account?.platform] ?? '#64748b'),
       editable: EDITABLE.includes(p.status),
     }));
 

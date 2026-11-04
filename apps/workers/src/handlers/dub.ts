@@ -8,7 +8,6 @@
  *    не платит за озвучку заново;
  *  - месячный бюджет и лимит параллельности — через Redis.
  */
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { prisma, transition } from '@content-move/db';
 import {
@@ -93,7 +92,7 @@ export async function handleDub(ctx: WorkerContext): Promise<void> {
 
   if (variant.dubMode === DubMode.VOICEOVER) {
     await ctx.progress('voiceover', 50);
-    const outAudio = join(tmpdir(), `cm-vo-${variant.id}.wav`);
+    const outAudio = join(ctx.tmpDir, `cm-vo-${variant.id}.wav`);
     // Озвучиваем реальные реплики клипа (перевод → TTS), фолбэк — заголовок.
     const clipText = clipTranscriptText(variant) || variant.clip.title;
     const spoken = await getLlmProvider().translate(clipText, lang);
@@ -119,7 +118,7 @@ export async function handleDub(ctx: WorkerContext): Promise<void> {
 
   // Режим dubbing: запускаем и отдаём опрос отдельной задаче (не держим воркер).
   await ctx.progress('start-dubbing', 30);
-  const rawLocal = join(tmpdir(), `cm-dubsrc-${variant.id}.mp4`);
+  const rawLocal = join(ctx.tmpDir, `cm-dubsrc-${variant.id}.mp4`);
   await downloadFile(keys.rawClip(variant.clipId), rawLocal);
   const job = await dub.startDubbing({ inputVideoPath: rawLocal, targetLang: lang, numSpeakers: 0 });
   await prisma.clipVariant.update({ where: { id: variant.id }, data: { providerJobId: job.providerJobId } });

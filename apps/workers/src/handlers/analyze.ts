@@ -3,7 +3,6 @@
  * детекция сцен/пиков, LLM-поиск моментов, привязка границ к словам/сценам,
  * создание клипов PROPOSED.
  */
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { prisma, transition } from '@content-move/db';
 import { loadSettings, type WorkerContext } from '@content-move/queue';
@@ -54,17 +53,17 @@ function removeOverlaps(moments: ClipMoment[]): ClipMoment[] {
   return result;
 }
 
-export async function handleAnalyze(ctx: WorkerContext): Promise<void> {
-  const src = await prisma.sourceVideo.findUnique({ where: { id: ctx.msg.entityId } });
-  if (!src || !src.originalKey) throw WorkerError.fatal(ErrorCode.UNKNOWN, 'нет источника/файла');
-
-  const settings = await loadSettings();
-  const originalLocal = join(tmpdir(), `cm-src-${src.id}.mp4`);
-  const audioLocal = join(tmpdir(), `cm-aud-${src.id}.wav`);
-  await downloadFile(src.originalKey, originalLocal);
-
-  // ── Транскрипция ──
-  await transition(EntityType.SOURCE, src.id, src.status, SourceStatus.TRANSCRIBING, { publisher });
+/** Транскрипция: TRANSCRIBING → (STT) → транскрипт в БД → ANALYZING. */
+async function transcribeSource(
+  ctx: WorkerContext,
+  src: { id: string; status: SourceStatus },
+  originalLocal: string,
+  audioLocal: string,
+): Promise<TranscriptResult> {
+  // Повтор после сбоя в TRANSCRIBING — переход уже сделан.
+  if (src.status !== SourceStatus.TRANSCRIBING) {
+    await transition(EntityType.SOURCE, src.id, src.status, SourceStatus.TRANSCRIBING, { publisher });
+  }
   await ctx.progress('extract-audio', 15);
   await extractAudio(originalLocal, audioLocal);
   await ctx.progress('transcribe', 35);
@@ -82,10 +81,31 @@ export async function handleAnalyze(ctx: WorkerContext): Promise<void> {
     update: { language: String(transcript.language), provider: stt.name, segments: transcript as object },
   });
 
+  await transition(EntityType.SOURCE, src.id, SourceStatus.TRANSCRIBING, SourceStatus.ANALYZING, { publisher });
+  return transcript;
+}
+
+export async function handleAnalyze(ctx: WorkerContext): Promise<void> {
+  const src = await prisma.sourceVideo.findUnique({ where: { id: ctx.msg.entityId } });
+  if (!src || !src.originalKey) throw WorkerError.fatal(ErrorCode.UNKNOWN, 'нет источника/файла');
+
+  if (src.status === SourceStatus.CLIPS_PROPOSED) return; // идемпотентность: уже разобран
+
+  const settings = await loadSettings();
+  const originalLocal = join(ctx.tmpDir, `cm-src-${src.id}.mp4`);
+  const audioLocal = join(ctx.tmpDir, `cm-aud-${src.id}.wav`);
+  await downloadFile(src.originalKey, originalLocal);
+
+  // Повтор после сбоя: в ANALYZING транскрипт уже сохранён — продолжаем с анализа;
+  // в TRANSCRIBING — переход уже сделан, транскрибируем заново.
+  const saved = src.status === SourceStatus.ANALYZING
+    ? await prisma.transcript.findUnique({ where: { sourceVideoId: src.id } })
+    : null;
+  const transcript = saved
+    ? (saved.segments as unknown as TranscriptResult)
+    : await transcribeSource(ctx, src, originalLocal, audioLocal);
+
   // ── Анализ ──
-  await transition(EntityType.SOURCE, src.id, SourceStatus.TRANSCRIBING, SourceStatus.ANALYZING, {
-    publisher,
-  });
   await ctx.progress('scenes', 55);
   const scenes = await detectScenes(originalLocal, src.durationS);
   const words = allWords(transcript);

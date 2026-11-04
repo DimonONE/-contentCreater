@@ -13,6 +13,7 @@ import { AccountsController } from './modules/accounts.controller.js';
 import { SettingsController } from './modules/settings.controller.js';
 import { MediaController } from './modules/media.controller.js';
 import { AllowedChannelsController } from './modules/allowed-channels.controller.js';
+import { MusicController } from './modules/music.controller.js';
 import { EventsGateway } from './events.gateway.js';
 
 @Module({
@@ -29,6 +30,7 @@ import { EventsGateway } from './events.gateway.js';
     SettingsController,
     MediaController,
     AllowedChannelsController,
+    MusicController,
   ],
   providers: [EventsGateway, { provide: APP_GUARD, useClass: AuthGuard }],
 })

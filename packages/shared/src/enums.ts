@@ -104,6 +104,34 @@ export const LicenseFilter = {
 } as const;
 export type LicenseFilter = (typeof LicenseFilter)[keyof typeof LicenseFilter];
 
+/** Лицензии треков фоновой музыки (без лицензии трек в библиотеку не попадает). */
+export const MusicLicense = {
+  CC0: 'CC0',
+  CC_BY: 'CC-BY',
+  PIXABAY: 'PIXABAY',
+  OWN: 'OWN',
+  LICENSED: 'LICENSED',
+} as const;
+export type MusicLicense = (typeof MusicLicense)[keyof typeof MusicLicense];
+/** Лицензии, требующие указать автора в описании поста. */
+export const ATTRIBUTION_LICENSES: string[] = [MusicLicense.CC_BY];
+
+export const MusicMood = {
+  EPIC: 'epic',
+  DRIVE: 'drive',
+  LYRICAL: 'lyrical',
+  CALM: 'calm',
+  FUNNY: 'funny',
+} as const;
+export type MusicMood = (typeof MusicMood)[keyof typeof MusicMood];
+
+/** Как музыка сводится с клипом: под звуком (приглушение на речи) или вместо него. */
+export const MusicMix = {
+  DUCK: 'duck',
+  REPLACE: 'replace',
+} as const;
+export type MusicMix = (typeof MusicMix)[keyof typeof MusicMix];
+
 /** Охват правила поиска: все каналы или только белый список (allowed_channels). */
 export const ChannelScope = {
   ANY: 'any',

@@ -7,3 +7,4 @@ export * from './jobs.js';
 export * from './domain.js';
 export * from './api-dto.js';
 export * from './channels.js';
+export * from './music.js';

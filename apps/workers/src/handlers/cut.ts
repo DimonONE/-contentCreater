@@ -3,7 +3,6 @@
  * и кадрированием 9:16. Создаёт языковые варианты (ru, en) и ставит задачи дубляжа.
  */
 import { createHash } from 'node:crypto';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { prisma, transition } from '@content-move/db';
 import { loadSettings, type WorkerContext } from '@content-move/queue';
@@ -31,17 +30,19 @@ export async function handleCut(ctx: WorkerContext): Promise<void> {
   });
   if (!clip || !clip.source.originalKey) throw WorkerError.fatal(ErrorCode.UNKNOWN, 'нет клипа/файла');
 
-  if (clip.status !== ClipStatus.APPROVED && clip.status !== ClipStatus.FAILED && clip.status !== ClipStatus.READY) {
-    return; // идемпотентность
-  }
+  // CUTTING — прошлая попытка умерла посреди нарезки: продолжаем, а не выходим молча.
+  const resumable: ClipStatus[] = [ClipStatus.APPROVED, ClipStatus.FAILED, ClipStatus.READY, ClipStatus.CUTTING];
+  if (!resumable.includes(clip.status)) return; // идемпотентность
 
   const settings = await loadSettings();
-  await transition(EntityType.CLIP, clip.id, clip.status, ClipStatus.CUTTING, { publisher });
+  if (clip.status !== ClipStatus.CUTTING) {
+    await transition(EntityType.CLIP, clip.id, clip.status, ClipStatus.CUTTING, { publisher });
+  }
   await ctx.progress('cut', 10);
 
-  const originalLocal = join(tmpdir(), `cm-cut-src-${clip.id}.mp4`);
-  const rawVideo = join(tmpdir(), `cm-raw-${clip.id}.mp4`);
-  const rawAudio = join(tmpdir(), `cm-raw-${clip.id}.wav`);
+  const originalLocal = join(ctx.tmpDir, `cm-cut-src-${clip.id}.mp4`);
+  const rawVideo = join(ctx.tmpDir, `cm-raw-${clip.id}.mp4`);
+  const rawAudio = join(ctx.tmpDir, `cm-raw-${clip.id}.wav`);
   await downloadFile(clip.source.originalKey, originalLocal);
 
   await cutAndCrop({

@@ -119,6 +119,8 @@ export async function cutAndCrop(params: {
       '-i', params.input, '-ss', ss, '-t', t,
       '-vf', cropFilter[params.cropMode],
       '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-r', '30',
+      // Без глав/метаданных исходника (главы mkv превращаются в лишнюю дорожку mp4).
+      '-map_chapters', '-1', '-map_metadata', '-1',
       '-an', params.outVideo,
     ],
     durMs,
@@ -136,7 +138,37 @@ export interface RenderParams {
   outFinal: string;
   outThumbnail: string;
   durationMs: number;
+  /** Фоновая музыка: duck — под звуком клипа, replace — вместо него. */
+  music?: MusicParams;
   onProgress?: ProgressCb;
+}
+
+export interface MusicParams {
+  path: string;
+  mix: 'duck' | 'replace';
+  volumeDb: number;
+  fadeOutS: number;
+}
+
+const LOUDNORM = 'loudnorm=I=-14:TP=-1.5:LRA=11';
+const AFMT = 'aformat=sample_rates=48000:channel_layouts=stereo';
+
+/**
+ * Аудиограф для рендера с музыкой (входы: 1 — дорожка клипа, 2 — музыка, зациклена).
+ *  - replace: только музыка;
+ *  - duck: музыка приглушается на речи (sidechaincompress по дорожке клипа) и смешивается.
+ * Затухание музыки в конце клипа, затем loudnorm (−14 LUFS, как у площадок).
+ */
+export function musicAudioGraph(m: MusicParams, durationS: number): string {
+  const fadeStart = Math.max(0, durationS - m.fadeOutS).toFixed(2);
+  const music = `[2:a]${AFMT},volume=${m.volumeDb}dB,afade=t=out:st=${fadeStart}:d=${m.fadeOutS}`;
+  if (m.mix === 'replace') return `${music},${LOUDNORM}[aout]`;
+  return [
+    `${music}[m]`,
+    `[1:a]${AFMT},asplit=2[voice][sc]`,
+    `[m][sc]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=400[md]`,
+    `[voice][md]amix=inputs=2:duration=longest:normalize=0,${LOUDNORM}[aout]`,
+  ].join(';');
 }
 
 const HOOK_FONT_SIZE = 64;
@@ -194,16 +226,25 @@ export async function render(params: RenderParams): Promise<void> {
     });
   }
   const vf = filters.length ? ['-vf', filters.join(',')] : [];
+  const durationS = params.durationMs / 1000;
+  // Без музыки — прежняя простая цепочка; с музыкой — аудиограф (-af с ним несовместим).
+  const audio = params.music
+    ? [
+        '-stream_loop', '-1', '-i', params.music.path,
+        '-filter_complex', musicAudioGraph(params.music, durationS),
+        '-map', '0:v:0', '-map', '[aout]',
+      ]
+    : ['-map', '0:v:0', '-map', '1:a:0', '-af', LOUDNORM];
   await runFfmpeg(
     [
       '-i', params.rawVideo, '-i', params.dubAudio,
+      ...audio,
       ...vf,
-      '-map', '0:v:0', '-map', '1:a:0',
-      '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11',
       '-c:v', 'libx264', '-profile:v', 'high', '-preset', 'veryfast', '-crf', '20', '-r', '30',
       '-pix_fmt', 'yuv420p',
       '-c:a', 'aac', '-ar', '48000', '-b:a', '192k',
       '-movflags', '+faststart',
+      '-map_chapters', '-1', '-map_metadata', '-1',
       '-t', (params.durationMs / 1000).toFixed(3),
       params.outFinal,
     ],

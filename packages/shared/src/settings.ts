@@ -4,7 +4,7 @@
  * и кэшируются в Redis; меняются без рестарта (инвалидация при PUT /settings).
  */
 import { z } from 'zod';
-import { CropMode, DubMode, Language } from './enums.js';
+import { CropMode, DubMode, Language, MusicMood } from './enums.js';
 
 const timeWindow = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'HH:MM');
 
@@ -58,6 +58,17 @@ export const clippingSettingsSchema = z.object({
   logoKey: z.string().nullable().default(null),
 });
 
+/** Фоновая музыка (библиотека треков с лицензией, см. music_tracks). */
+export const musicSettingsSchema = z.object({
+  // Выключено по умолчанию: клип без явного выбора трека рендерится без музыки.
+  enabled: z.boolean().default(false),
+  defaultMood: z.nativeEnum(MusicMood).default(MusicMood.EPIC),
+  // Громкость музыки под звуком клипа (dB) и в режиме «только музыка».
+  duckVolumeDb: z.number().min(-40).max(0).default(-16),
+  replaceVolumeDb: z.number().min(-20).max(0).default(-3),
+  fadeOutS: z.number().min(0).max(10).default(2),
+});
+
 export const dubbingSettingsSchema = z.object({
   targetLanguages: z.array(z.nativeEnum(Language)).default([Language.RU, Language.EN]),
   // По умолчанию — voiceover (бесплатный локальный TTS, ТЗ п.4). Для ElevenLabs
@@ -105,6 +116,7 @@ export const systemSettingsSchema = z.object({
 export const settingsSchema = z.object({
   publishing: publishingSettingsSchema.default({}),
   clipping: clippingSettingsSchema.default({}),
+  music: musicSettingsSchema.default({}),
   dubbing: dubbingSettingsSchema.default({}),
   discovery: discoverySettingsSchema.default({}),
   automation: automationSettingsSchema.default({}),

@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 /**
  * Рантайм воркера (ТЗ 7.1):
  *  - ручной ack только после коммита статуса в БД;
@@ -23,6 +26,12 @@ export interface WorkerContext {
   workerId: string;
   /** Обновить прогресс (пишется в Redis и уходит событием). */
   progress: (step: string, percent: number, message?: string) => Promise<void>;
+  /**
+   * Временная папка задачи — удаляется после обработки (успех или ошибка).
+   * Все временные файлы обработчиков — только здесь, иначе исходники по гигабайту
+   * копятся в /tmp и забивают диск.
+   */
+  tmpDir: string;
 }
 
 export type JobHandler = (ctx: WorkerContext) => Promise<void>;
@@ -76,8 +85,10 @@ export async function startConsumer(opts: ConsumeOptions): Promise<void> {
       return;
     }
 
+    const tmpDir = await mkdtemp(join(tmpdir(), `cm-job-${msg.type}-`));
     const ctx: WorkerContext = {
       msg,
+      tmpDir,
       workerId: opts.workerId,
       progress: async (step, percent, message) => {
         await getRedis()
@@ -102,6 +113,7 @@ export async function startConsumer(opts: ConsumeOptions): Promise<void> {
     } catch (err) {
       await handleError(opts, ch, raw, msg, err);
     } finally {
+      await rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
       inFlight -= 1;
     }
   };

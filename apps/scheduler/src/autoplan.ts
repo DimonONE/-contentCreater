@@ -12,6 +12,7 @@ import {
   ClipVariantStatus,
   Platform,
   PublicationStatus,
+  musicAttribution,
   type Settings,
 } from '@content-move/shared';
 import { planSlot } from './plan-slots.js';
@@ -38,7 +39,16 @@ export async function autoplanReadyVariants(now = new Date()): Promise<number> {
         continue;
       }
 
-      const meta = buildMeta(settings, variant.clip.title, variant.clip.hookText, variant.clip.source.channelName, variant.clip.source.url, variant.clip.source.rightsStatus);
+      const track = variant.musicTrackId ? await prisma.musicTrack.findUnique({ where: { id: variant.musicTrackId } }) : null;
+      const meta = buildMeta(
+        settings,
+        variant.clip.title,
+        variant.clip.hookText,
+        variant.clip.source.channelName,
+        variant.clip.source.url,
+        variant.clip.source.rightsStatus,
+        track ? musicAttribution(track) : null,
+      );
 
       if (!settings.publishing.autoScheduleReadyClips) {
         await createDraft(variant.id, account.id, meta);
@@ -136,6 +146,7 @@ export function buildMeta(
   sourceAuthor: string,
   sourceUrl: string,
   rightsStatus?: string,
+  musicCredit?: string | null,
 ): Meta {
   const hashtags = ['#shorts', '#viral'];
   const description = settings.publishing.descriptionTemplate
@@ -145,11 +156,10 @@ export function buildMeta(
     .replace('{source_url}', sourceUrl);
   // Creative Commons (CC BY) требует атрибуции — даже если шаблон её не содержит (ТЗ 2).
   const needsAttribution = rightsStatus === 'CREATIVE_COMMONS' && !description.includes(sourceUrl);
-  return {
-    title,
-    description: needsAttribution ? `${description}\n\nАвтор: ${sourceAuthor} — ${sourceUrl} (CC BY)` : description,
-    hashtags,
-  };
+  let full = needsAttribution ? `${description}\n\nАвтор: ${sourceAuthor} — ${sourceUrl} (CC BY)` : description;
+  // Музыка под CC BY — атрибуция обязательна (ТЗ 2).
+  if (musicCredit) full += `\n${musicCredit}`;
+  return { title, description: full, hashtags };
 }
 
 /** Приватность: до аудита аккаунта — принудительно private (ТЗ 2, 10.2). */

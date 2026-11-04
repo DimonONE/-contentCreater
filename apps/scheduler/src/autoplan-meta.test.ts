@@ -20,4 +20,11 @@ describe('buildMeta: атрибуция Creative Commons', () => {
     expect(buildMeta(s, 'Клип', '', 'Автор', URL, 'CREATIVE_COMMONS').description).toContain(`Автор: Автор — ${URL} (CC BY)`);
     expect(buildMeta(s, 'Клип', '', 'Автор', URL, 'AUTHOR_PERMISSION').description).not.toContain(URL);
   });
+
+  it('музыка под CC BY — строка атрибуции в конце описания', () => {
+    const s = settingsSchema.parse({});
+    const credit = 'Музыка: «Heroic Age» — Kevin MacLeod (CC BY 4.0)';
+    expect(buildMeta(s, 'Клип', '', 'Автор', URL, 'OWN', credit).description.endsWith(credit)).toBe(true);
+    expect(buildMeta(s, 'Клип', '', 'Автор', URL, 'OWN', null).description).not.toContain('Музыка');
+  });
 });

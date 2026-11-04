@@ -22,6 +22,35 @@ interface VideoItem {
 
 const VIDEO_PARTS = 'snippet,statistics,contentDetails,status';
 
+/** Прямая ссылка на видеофайл (не YouTube/TikTok-страница). */
+export function isDirectMediaUrl(url: string): boolean {
+  return /^https?:\/\//.test(url) && /\.(mp4|mov|webm|mkv|m4v)(\?|$)/i.test(url);
+}
+
+/**
+ * Ручное добавление файла по прямой ссылке (свой контент, открытые фильмы CC BY):
+ * API площадок не нужны; длительность уточнит ffprobe после скачивания.
+ */
+export function resolveDirectMediaUrl(url: string): CandidateVideo | null {
+  if (!isDirectMediaUrl(url)) return null;
+  const name = decodeURIComponent(url.split('/').pop()?.split('?')[0] ?? 'source');
+  return {
+    platform: Platform.YOUTUBE,
+    externalId: `direct-${Buffer.from(url).toString('base64url').slice(-40)}`,
+    url,
+    title: name,
+    channelName: new URL(url).hostname,
+    channelId: 'direct',
+    views: 0,
+    likes: 0,
+    comments: 0,
+    durationS: 0,
+    publishedAt: new Date().toISOString(),
+    isCreativeCommons: false,
+    hasSpeech: true,
+  };
+}
+
 function parseIso8601Duration(d: string): number {
   const m = /PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(d);
   if (!m) return 0;
@@ -123,28 +152,7 @@ export class YoutubeDiscoveryProvider implements DiscoveryProvider {
 
   async resolveUrl(url: string): Promise<CandidateVideo | null> {
     const m = /[?&]v=([\w-]+)/.exec(url) ?? /youtu\.be\/([\w-]+)/.exec(url);
-    if (!m) {
-      // Прямая ссылка на медиафайл — ручное добавление источника без YouTube API.
-      if (/^https?:\/\//.test(url) && /\.(mp4|mov|webm|mkv|m4v)(\?|$)/i.test(url)) {
-        const name = url.split('/').pop()?.split('?')[0] ?? 'source';
-        return {
-          platform: Platform.YOUTUBE,
-          externalId: `direct-${Buffer.from(url).toString('base64url').slice(0, 24)}`,
-          url,
-          title: name,
-          channelName: 'manual',
-          channelId: 'manual',
-          views: 0,
-          likes: 0,
-          comments: 0,
-          durationS: 0,
-          publishedAt: new Date(0).toISOString(),
-          isCreativeCommons: false,
-          hasSpeech: true,
-        };
-      }
-      return null;
-    }
+    if (!m) return resolveDirectMediaUrl(url);
     const details = await this.get<{ items: VideoItem[] }>('videos', { part: VIDEO_PARTS, id: m[1]! });
     const v = details.items[0];
     return v ? this.toCandidate(v, url) : null;

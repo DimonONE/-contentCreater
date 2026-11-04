@@ -12,6 +12,7 @@ const ALLOWED_EXT = /\.(pdf|png|jpe?g|webp|gif|txt|eml|docx?)$/i;
  */
 export async function saveProof(prefix: string, filename: string | undefined, body: unknown): Promise<string> {
   if (!Buffer.isBuffer(body) || body.length === 0) throw new BadRequestException('Пустой файл');
+  if (body.length > PROOF_MAX_BYTES) throw new BadRequestException('Файл больше 20 МБ');
   // Буквы любых алфавитов сохраняем (имена вроде «Договор.pdf»), остальное — в «_».
   const name = (filename ?? 'proof').replace(/[^\p{L}\p{N}._-]+/gu, '_').slice(-80);
   if (!ALLOWED_EXT.test(name)) throw new BadRequestException('Допустимы PDF, изображения, TXT, EML, DOC(X)');

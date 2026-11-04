@@ -158,6 +158,26 @@ model DiscoveryRule {
   @@map("discovery_rules")
 }
 
+/// Библиотека фоновой музыки — только треки с лицензией на использование
+/// (CC0, CC BY с атрибуцией, Pixabay License, свои). Атрибуция идёт в описание поста.
+model MusicTrack {
+  id          String   @id @default(uuid())
+  title       String
+  artist      String
+  /// CC0 | CC-BY | PIXABAY | OWN | LICENSED
+  license     String
+  /// Страница трека/лицензии — для атрибуции и проверки
+  sourceUrl   String?  @map("source_url")
+  /// epic | drive | lyrical | calm | funny
+  mood        String   @default("epic")
+  fileKey     String?  @map("file_key")
+  durationS   Int?     @map("duration_s")
+  enabled     Boolean  @default(true)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@map("music_tracks")
+}
+
 /// Белый список каналов: авторы, разрешившие нарезку (программы клиппинга,
 /// договорённости, свой контент). Источники с этих каналов получают права автоматически.
 model AllowedChannel {
@@ -237,6 +257,10 @@ model Clip {
   rawKey        String?    @map("raw_key")
   rawAudioKey   String?    @map("raw_audio_key")
   cropMode      CropMode   @default(blur_fill) @map("crop_mode")
+  /// Фоновая музыка: auto — из библиотеки по настроению из настроек, none — без музыки, иначе id трека
+  music         String     @default("auto")
+  /// duck — музыка под звук клипа (приглушается на речи), replace — только музыка (монтаж)
+  musicMix      String     @default("duck") @map("music_mix")
   createdAt     DateTime   @default(now()) @map("created_at")
   updatedAt     DateTime   @updatedAt @map("updated_at")
 
@@ -262,6 +286,8 @@ model ClipVariant {
   costUnits     Float             @default(0) @map("cost_units")
   // Хэш границ для кэша озвучки (clip_id, lang, mode, hash(границ)).
   boundsHash    String?           @map("bounds_hash")
+  /// Трек, реально наложенный при рендере (для атрибуции в описании)
+  musicTrackId  String?           @map("music_track_id")
   createdAt     DateTime          @default(now()) @map("created_at")
   updatedAt     DateTime          @updatedAt @map("updated_at")
 

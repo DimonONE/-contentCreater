@@ -12,6 +12,7 @@ const NAV = [
   { to: '/accounts', label: 'Аккаунты', icon: '👤' },
   { to: '/rules', label: 'Правила поиска', icon: '🔎' },
   { to: '/channels', label: 'Разрешённые каналы', icon: '✅' },
+  { to: '/music', label: 'Музыка', icon: '🎵' },
   { to: '/settings', label: 'Настройки', icon: '⚙️' },
 ];
 

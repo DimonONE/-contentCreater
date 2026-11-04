@@ -16,7 +16,6 @@ import {
 import { buildAss, keys, parseSrtToWords, uploadBuffer, uploadFile } from '@content-move/media';
 import { getDubProvider } from '@content-move/providers';
 import { randomUUID } from 'node:crypto';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { enqueue } from '../runtime.js';
 
@@ -31,7 +30,7 @@ export async function handleDubPoll(ctx: WorkerContext): Promise<void> {
   if (pollAttempt > MAX_POLLS) throw WorkerError.fatal(ErrorCode.DUB_FAILED, 'превышено число опросов');
 
   const dub = getDubProvider();
-  const outAudio = join(tmpdir(), `cm-dub-${variant.id}.wav`);
+  const outAudio = join(ctx.tmpDir, `cm-dub-${variant.id}.wav`);
   const result = await dub.pollDubbing(variant.providerJobId, outAudio);
 
   if (result.state === 'failed') {
