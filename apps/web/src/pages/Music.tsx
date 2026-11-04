@@ -125,6 +125,18 @@ export default function Music() {
             </div>
             <Player k={t.fileKey} />
             <div className="flex gap-2">
+              <input
+                type="number"
+                inputMode="numeric"
+                className="input w-24"
+                placeholder="BPM"
+                title="Темп трека — склейки эдита попадают в бит"
+                defaultValue={t.bpm ?? ''}
+                onBlur={(e) => {
+                  const bpm = e.target.value ? Number(e.target.value) : null;
+                  if (bpm !== (t.bpm ?? null)) patch.mutate({ id: t.id, bpm });
+                }}
+              />
               <select className="input w-auto" value={t.mood} onChange={(e) => patch.mutate({ id: t.id, mood: e.target.value })} aria-label="Настроение">
                 {MOODS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
               </select>

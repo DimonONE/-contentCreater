@@ -47,7 +47,9 @@ export async function handleRender(ctx: WorkerContext): Promise<void> {
   const track = pickMusicTrack(variant.clip.music, tracks, settings.music, variant.clipId);
   const replaceAudio = Boolean(track) && variant.clip.musicMix === MusicMix.REPLACE;
   // Монтаж «только музыка» — речи нет, субтитры не нужны.
-  const withSubtitles = settings.clipping.subtitles && Boolean(variant.subtitlesKey) && !replaceAudio;
+  // Эдит склеен из кусков — слова транскрипта на шоты не ложатся, субтитры не накладываем.
+  const isMontage = Boolean(variant.clip.montageTargetS);
+  const withSubtitles = settings.clipping.subtitles && Boolean(variant.subtitlesKey) && !replaceAudio && !isMontage;
   const musicPath = join(ctx.tmpDir, `cm-music-${variant.id}`);
 
   await downloadFile(keys.rawClip(variant.clipId), rawVideo);

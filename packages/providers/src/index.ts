@@ -2,7 +2,7 @@ export * from './types.js';
 export * from './factory.js';
 export * from './mocks.js';
 export { YoutubeDiscoveryProvider, isDirectMediaUrl, resolveDirectMediaUrl } from './real/discovery-youtube.js';
-export { ApifyTiktokDiscoveryProvider, TiktokManualDiscoveryProvider, resolveTiktokUrl } from './real/discovery-tiktok.js';
+export { ApifyTiktokDiscoveryProvider, TiktokManualDiscoveryProvider, resolveTiktokUrl, resolveViaYtDlp } from './real/discovery-tiktok.js';
 export * from './real/tiktok-oauth.js';
 export { YtDlpDownloader } from './real/download-ytdlp.js';
 export { ElevenLabsDubProvider, ElevenLabsSttProvider } from './real/elevenlabs.js';

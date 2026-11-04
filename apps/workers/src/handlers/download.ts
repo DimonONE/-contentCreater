@@ -10,7 +10,7 @@ import {
   ErrorCode,
   JobType,
   Queue,
-  rightsConfirmed,
+  processingAllowed,
   SourceStatus,
   WorkerError,
 } from '@content-move/shared';
@@ -23,12 +23,14 @@ export async function handleDownload(ctx: WorkerContext): Promise<void> {
   if (!src) throw WorkerError.fatal(ErrorCode.UNKNOWN, 'источник не найден');
 
   // Блокировка без подтверждённых прав — всегда, без переключателя (ТЗ 2).
-  if (!rightsConfirmed(src.rightsStatus)) {
+  // «Нет прав» — не обрабатываем вовсе. Без лицензии (UNKNOWN) готовим ролик,
+  // публикация заблокирована отдельно (ТЗ 2).
+  if (!processingAllowed(src.rightsStatus)) {
     await transition(EntityType.SOURCE, src.id, src.status, SourceStatus.FAILED, {
-      data: { errorCode: ErrorCode.RIGHTS_NOT_CONFIRMED, errorMessage: 'Права не подтверждены' },
+      data: { errorCode: ErrorCode.RIGHTS_NOT_CONFIRMED, errorMessage: 'Отмечено «Нет прав»' },
       publisher,
     });
-    throw WorkerError.fatal(ErrorCode.RIGHTS_NOT_CONFIRMED, 'Права на источник не подтверждены');
+    throw WorkerError.fatal(ErrorCode.RIGHTS_NOT_CONFIRMED, 'Источник отмечен «Нет прав»');
   }
 
   // DOWNLOADING — прошлая попытка умерла посреди загрузки (мы под локом сущности):

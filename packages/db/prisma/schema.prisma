@@ -174,6 +174,8 @@ model MusicTrack {
   mood        String   @default("epic")
   fileKey     String?  @map("file_key")
   durationS   Int?     @map("duration_s")
+  /// Темп — чтобы склейки эдита попадали в бит (шот = целое число долей)
+  bpm         Int?
   enabled     Boolean  @default(true)
   createdAt   DateTime @default(now()) @map("created_at")
 
@@ -215,6 +217,8 @@ model SourceVideo {
   rightsNote   String?      @map("rights_note")
   rightsProofKey String?    @map("rights_proof_key")
   status       SourceStatus @default(DISCOVERED)
+  /// Анализ динамики для эдитов: { stepMs, loudDb[], scenesMs[] } (кэш, считается при первой сборке)
+  analysis     Json?
   originalKey  String?      @map("original_key")
   hasSpeech    Boolean      @default(true) @map("has_speech")
   ruleId       String?      @map("rule_id")
@@ -263,6 +267,11 @@ model Clip {
   music         String     @default("auto")
   /// duck — музыка под звук клипа (приглушается на речи), replace — только музыка (монтаж)
   musicMix      String     @default("duck") @map("music_mix")
+  /// Эдит: шоты [{startMs,endMs}] — склеиваются по порядку. null у обычного клипа
+  /// или у эдита, который ещё не собран (соберёт cut по анализу динамики источника).
+  segments      Json?
+  /// Эдит: целевая длина, с; null — обычный клип одним куском
+  montageTargetS Int?      @map("montage_target_s")
   createdAt     DateTime   @default(now()) @map("created_at")
   updatedAt     DateTime   @updatedAt @map("updated_at")
 

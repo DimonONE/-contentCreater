@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
 import { prisma, transition } from '@content-move/db';
 import { publishEvent } from '@content-move/queue';
 import {
@@ -9,9 +9,22 @@ import {
   Platform,
   PublicationStatus,
   Queue,
+  rightsConfirmed,
 } from '@content-move/shared';
 import { enqueueJob } from '../common/enqueue.js';
 import { parseOrThrow } from '../common/zod.pipe.js';
+
+const LICENSE_REQUIRED = 'Нужна лицензия на источник — публикация заблокирована, пока права не подтверждены';
+
+/** Публикация только с подтверждёнными правами источника (ТЗ 2). */
+async function assertLicensed(clipVariantId: string): Promise<void> {
+  const v = await prisma.clipVariant.findUnique({
+    where: { id: clipVariantId },
+    select: { clip: { select: { source: { select: { rightsStatus: true } } } } },
+  });
+  if (!v) throw new NotFoundException('Вариант клипа не найден');
+  if (!rightsConfirmed(v.clip.source.rightsStatus)) throw new ForbiddenException(LICENSE_REQUIRED);
+}
 
 @Controller('publications')
 export class PublicationsController {
@@ -38,6 +51,7 @@ export class PublicationsController {
     const dto = parseOrThrow(createPublicationDto, body);
     const variant = await prisma.clipVariant.findUnique({ where: { id: dto.clipVariantId } });
     if (!variant) throw new NotFoundException('Вариант клипа не найден');
+    await assertLicensed(variant.id);
 
     let accountId = dto.platformAccountId;
     if (!accountId) {
@@ -89,6 +103,7 @@ export class PublicationsController {
       // Снять с расписания: диспетчер берёт только SCHEDULED, время остаётся для возврата.
       await transition(EntityType.PUBLICATION, id, pub.status, PublicationStatus.DRAFT, { publisher: publishEvent });
     } else if (dto.status === 'SCHEDULED' && pub.status !== PublicationStatus.SCHEDULED) {
+      await assertLicensed(pub.clipVariantId);
       const when = dto.scheduledAt ? new Date(dto.scheduledAt) : pub.scheduledAt;
       if (!when) throw new BadRequestException('Укажите время публикации');
       if (when.getTime() < Date.now() - 60_000) throw new BadRequestException('Время уже прошло — выберите новое');
@@ -109,6 +124,7 @@ export class PublicationsController {
   async publishNow(@Param('id') id: string) {
     const pub = await prisma.publication.findUnique({ where: { id }, include: { account: true } });
     if (!pub) throw new NotFoundException();
+    await assertLicensed(pub.clipVariantId);
     await prisma.publication.update({ where: { id }, data: { status: PublicationStatus.QUEUED, scheduledAt: new Date() } });
     const queue = pub.account.platform === Platform.YOUTUBE ? Queue.PUBLISH_YOUTUBE : Queue.PUBLISH_TIKTOK;
     await enqueueJob(queue, JobType.PUBLISH, 'publication', id);

@@ -8,6 +8,8 @@ interface ClipLike {
   music?: string;
   musicMix?: string;
   cropMode?: string;
+  montageTargetS?: number | null;
+  segments?: unknown;
   startMs: number;
   endMs: number;
   title: string;
@@ -122,6 +124,8 @@ export function ClipEditor({ clip, source, mode, onDone }: { clip: ClipLike; sou
     onDone?.();
   };
 
+  const isMontage = Boolean(clip.montageTargetS);
+  const remontage = useMutation({ mutationFn: () => api.post(`/clips/${clip.id}/remontage`), onSuccess: done });
   const save = useMutation({ mutationFn: () => api.patch(`/clips/${clip.id}`, payload()), onSuccess: done });
   const approve = useMutation({ mutationFn: () => api.patch(`/clips/${clip.id}`, { ...payload(), status: 'APPROVED' }), onSuccess: done });
   const discard = useMutation({ mutationFn: () => api.patch(`/clips/${clip.id}`, { status: 'DISCARDED' }), onSuccess: done });
@@ -132,11 +136,21 @@ export function ClipEditor({ clip, source, mode, onDone }: { clip: ClipLike; sou
     },
     onSuccess: done,
   });
-  const busy = save.isPending || approve.isPending || discard.isPending || saveAndRender.isPending;
-  const error = (save.error ?? approve.error ?? discard.error ?? saveAndRender.error) as Error | null;
+  const busy = save.isPending || approve.isPending || discard.isPending || saveAndRender.isPending || remontage.isPending;
+  const error = (save.error ?? approve.error ?? discard.error ?? saveAndRender.error ?? remontage.error) as Error | null;
 
   return (
     <div className="flex flex-col gap-3">
+      {isMontage ? (
+        <div className="rounded-md bg-slate-50 p-3 text-sm text-slate-600">
+          Эдит: {Array.isArray(clip.segments) ? clip.segments.length : '—'} шотов, ~{clip.montageTargetS} с. Шоты подобраны
+          автоматически по динамике видео; «Пересобрать» подберёт их заново (например, под темп нового трека).
+          <button className="btn btn-ghost mt-2 w-full" disabled={busy} onClick={() => remontage.mutate()}>
+            🔀 Пересобрать эдит
+          </button>
+        </div>
+      ) : (
+        <>
       {src ? (
         <video ref={video} src={src} controls playsInline preload="metadata" className="aspect-video w-full rounded bg-black" />
       ) : (
@@ -177,6 +191,9 @@ export function ClipEditor({ clip, source, mode, onDone }: { clip: ClipLike; sou
       <div className={`text-sm ${lengthWarn ? 'text-amber-600' : 'text-slate-500'}`}>
         Длина: {length.toFixed(1)} с{lengthWarn && ` — ${lengthWarn}`}
       </div>
+
+        </>
+      )}
 
       <label className="text-sm">
         <span className="text-slate-500">Название</span>

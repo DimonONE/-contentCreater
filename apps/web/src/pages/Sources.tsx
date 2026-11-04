@@ -63,7 +63,7 @@ export default function Sources() {
             </select>
             <button className="btn btn-ghost" onClick={() => setSelected(new Set())}>Сбросить</button>
           </div>
-          <div className="mt-1 text-xs text-slate-500">Обработка стартует, когда источник одобрен и права подтверждены (порядок не важен).</div>
+          <div className="mt-1 text-xs text-slate-500">Одобренный источник обрабатывается сразу; публикация — только после подтверждения прав (лицензии).</div>
         </div>
       )}
 
@@ -89,7 +89,7 @@ export default function Sources() {
                 <span className="rounded bg-slate-100 px-2 py-0.5">{s.status}</span>
                 <span className={`rounded px-2 py-0.5 ${blocked(s.rightsStatus) ? 'bg-red-50 text-red-600' : 'bg-emerald-50 text-emerald-700'}`}>права: {s.rightsStatus}</span>
               </div>
-              {waitingRights(s) && <div className="mt-1 text-xs text-amber-600">ждёт подтверждения прав — загрузка не начнётся</div>}
+              {waitingRights(s) && <div className="mt-1 text-xs text-amber-600">нужна лицензия — ролики готовятся, публикация заблокирована</div>}
             </div>
           </div>
         ))}
@@ -117,7 +117,7 @@ export default function Sources() {
                 <td className="p-2"><span className={blocked(s.rightsStatus) ? 'text-red-600' : 'text-emerald-600'}>{s.rightsStatus}</span></td>
                 <td className="p-2">
                   {s.status}
-                  {waitingRights(s) && <div className="text-xs text-amber-600">ждёт подтверждения прав — загрузка не начнётся</div>}
+                  {waitingRights(s) && <div className="text-xs text-amber-600">нужна лицензия — ролики готовятся, публикация заблокирована</div>}
                 </td>
               </tr>
             ))}

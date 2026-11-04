@@ -43,7 +43,7 @@ function RightsPanel({ src }: { src: any }) {
       <div className="flex items-center justify-between gap-2">
         <h2 className="font-semibold">Права</h2>
         <span className={`rounded px-2 py-0.5 text-xs ${blocked ? 'bg-red-50 text-red-600' : 'bg-emerald-50 text-emerald-700'}`}>
-          {blocked ? 'загрузка и публикация заблокированы' : 'подтверждены'}
+          {src.rightsStatus === 'REJECTED' ? 'обработка заблокирована' : blocked ? 'нужна лицензия: ролики готовятся, публикация заблокирована' : 'подтверждены'}
         </span>
       </div>
       <select className="input sm:w-64" aria-label="Статус прав" value={src.rightsStatus} onChange={(e) => patch.mutate({ rightsStatus: e.target.value })}>
@@ -91,10 +91,61 @@ function RightsPanel({ src }: { src: any }) {
   );
 }
 
+/** Эдит: быстрая нарезка самых динамичных моментов под музыку. */
+function MontageForm({ sourceId, onDone }: { sourceId: string; onDone: () => void }) {
+  const qc = useQueryClient();
+  const { data: tracks } = useQuery({ queryKey: ['music'], queryFn: () => api.get<any[]>('/music') });
+  const [form, setForm] = useState({ targetS: 30, music: 'auto', musicMix: 'duck', title: 'Эдит', hookText: '' });
+  const create = useMutation({
+    mutationFn: () => api.post('/clips/montage', { sourceVideoId: sourceId, ...form }),
+    onSuccess: () => {
+      qc.invalidateQueries();
+      onDone();
+    },
+  });
+  const usable = (tracks ?? []).filter((t) => t.enabled && t.fileKey);
+  return (
+    <div className="flex flex-col gap-3 text-sm">
+      <p className="text-slate-500">
+        Система найдёт самые динамичные моменты (смены сцен, всплески звука) и склеит быструю нарезку из шотов по ~2 с
+        под музыку, крупно на весь экран. Первым — самый мощный шот. Если у трека указан BPM, склейки попадают в бит.
+      </p>
+      <label>
+        <span className="text-slate-500">Длина</span>
+        <select className="input mt-1" value={form.targetS} onChange={(e) => setForm({ ...form, targetS: Number(e.target.value) })}>
+          {[15, 20, 30, 45, 60].map((s) => <option key={s} value={s}>{s} с</option>)}
+        </select>
+      </label>
+      <label>
+        <span className="text-slate-500">Музыка</span>
+        <select className="input mt-1" value={form.music} onChange={(e) => setForm({ ...form, music: e.target.value })}>
+          <option value="auto">Авто (по настройкам)</option>
+          <option value="none">Без музыки</option>
+          {usable.map((t) => <option key={t.id} value={t.id}>{t.title} — {t.artist}{t.bpm ? ` · ${t.bpm} BPM` : ''}</option>)}
+        </select>
+      </label>
+      <label>
+        <span className="text-slate-500">Звук</span>
+        <select className="input mt-1" value={form.musicMix} onChange={(e) => setForm({ ...form, musicMix: e.target.value })}>
+          <option value="duck">Музыка тихо под звуком видео</option>
+          <option value="replace">Только музыка</option>
+        </select>
+      </label>
+      <input className="input" maxLength={100} placeholder="Название" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+      <input className="input" maxLength={120} placeholder="Хук-текст (первые 3 с)" value={form.hookText} onChange={(e) => setForm({ ...form, hookText: e.target.value })} />
+      {create.error && <div className="text-red-600">{(create.error as Error).message}</div>}
+      <button className="btn btn-dark" disabled={create.isPending} onClick={() => create.mutate()}>
+        {create.isPending ? 'Создаю…' : '⚡ Собрать эдит'}
+      </button>
+    </div>
+  );
+}
+
 export default function SourceDetail() {
   const { id } = useParams();
   const qc = useQueryClient();
   const [openClipId, setOpenClipId] = useState<string | null>(null);
+  const [montageOpen, setMontageOpen] = useState(false);
   const { data: src } = useQuery({ queryKey: ['source', id], queryFn: () => api.get<any>(`/sources/${id}`) });
   const { data: jobs } = useQuery({ queryKey: ['jobs', 'source', id], queryFn: () => api.get<any[]>(`/jobs?entityType=source&entityId=${id}`) });
   const { data: settings } = useQuery({ queryKey: ['settings'], queryFn: () => api.get<any>('/settings'), staleTime: 60_000 });
@@ -140,7 +191,10 @@ export default function SourceDetail() {
               Клипы{proposed > 0 && <span className="ml-2 rounded bg-amber-100 px-2 py-0.5 text-xs text-amber-700">ждут проверки: {proposed}</span>}
             </h2>
             {src.originalKey && (
-              <button className="btn-sm btn-ghost" disabled={addManual.isPending} onClick={() => addManual.mutate()}>+ Свой фрагмент</button>
+              <div className="flex gap-1">
+                <button className="btn-sm btn-dark" onClick={() => setMontageOpen(true)}>⚡ Эдит</button>
+                <button className="btn-sm btn-ghost" disabled={addManual.isPending} onClick={() => addManual.mutate()}>+ Свой фрагмент</button>
+              </div>
             )}
           </div>
           <div className="flex flex-col gap-2">
@@ -158,7 +212,7 @@ export default function SourceDetail() {
                 {c.status === 'PROPOSED' && (
                   <button className="btn-sm btn-green" onClick={() => setOpenClipId(c.id)}>Проверить</button>
                 )}
-                {['READY', 'FAILED', 'APPROVED'].includes(c.status) && (
+                {['READY', 'FAILED'].includes(c.status) && (
                   <button className="btn-sm btn-ghost" onClick={() => setOpenClipId(c.id)}>Изменить</button>
                 )}
                 {c.status === 'READY' && (
@@ -194,6 +248,10 @@ export default function SourceDetail() {
           </div>
         </div>
       )}
+
+      <Sheet open={montageOpen} title="Собрать эдит" onClose={() => setMontageOpen(false)}>
+        {montageOpen && <MontageForm sourceId={src.id} onDone={() => setMontageOpen(false)} />}
+      </Sheet>
 
       <Sheet open={Boolean(opened)} title={opened?.status === 'PROPOSED' ? 'Проверка клипа' : 'Изменить клип'} onClose={() => setOpenClipId(null)} wide>
         {opened && (

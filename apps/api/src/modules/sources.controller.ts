@@ -10,12 +10,11 @@ import {
   patchSourceDto,
   Platform,
   Queue,
-  rightsConfirmed,
   RightsStatus,
   scoreCandidate,
   SourceStatus,
 } from '@content-move/shared';
-import { getDiscoveryProvider, resolveDirectMediaUrl } from '@content-move/providers';
+import { getDiscoveryProvider, isMockPlatform, isMockUrl, resolveDirectMediaUrl, resolveViaYtDlp } from '@content-move/providers';
 import { enqueueJob } from '../common/enqueue.js';
 import { parseOrThrow } from '../common/zod.pipe.js';
 import { startDownloadIfReady } from '../common/sources.js';
@@ -52,10 +51,17 @@ export class SourcesController {
   async create(@Body() body: unknown) {
     const dto = parseOrThrow(createSourceDto, body);
     const url = dto.url!;
-    // Прямая ссылка на файл — без API площадок (работает и на заглушках).
+    // Прямой файл — сразу; адреса заглушки — заглушкой; YouTube с ключом API на реальной
+    // платформе — через API; остальное (в т.ч. YouTube без ключа) — метаданные через yt-dlp.
+    const platform = url.includes('tiktok') ? Platform.TIKTOK : Platform.YOUTUBE;
+    const viaApi = platform === Platform.YOUTUBE && Boolean(process.env.YOUTUBE_API_KEY) && !isMockPlatform(platform);
     const candidate =
       resolveDirectMediaUrl(url) ??
-      (await getDiscoveryProvider(url.includes('tiktok') ? Platform.TIKTOK : Platform.YOUTUBE).resolveUrl(url));
+      (isMockUrl(url) || (isMockPlatform(platform) && !/^https?:\/\/(www\.|m\.)?(youtube\.com|youtu\.be|tiktok\.com|vm\.tiktok\.com)\//i.test(url))
+        ? await getDiscoveryProvider(platform).resolveUrl(url)
+        : viaApi || platform === Platform.TIKTOK
+          ? await getDiscoveryProvider(platform).resolveUrl(url)
+          : await resolveViaYtDlp(url));
     if (!candidate) throw new BadRequestException('Не удалось разобрать ссылку');
 
     const score = scoreCandidate(

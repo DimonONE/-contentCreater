@@ -14,9 +14,35 @@ import { ytDlpInfo } from './download-ytdlp.js';
  */
 export async function resolveTiktokUrl(url: string): Promise<CandidateVideo | null> {
   if (!/tiktok\.com\//i.test(url)) return null;
+  return resolveViaYtDlp(url);
+}
+
+/**
+ * Метаданные любой ссылки (YouTube, TikTok…) через yt-dlp — без API-ключей площадок.
+ * Автор = username/канал: по нему сопоставляем с белым списком.
+ */
+export async function resolveViaYtDlp(url: string): Promise<CandidateVideo | null> {
   const info = await ytDlpInfo(url).catch(() => null);
   if (!info?.id) return null;
+  const tiktok = /tiktok\.com\//i.test(url);
   const username = (info.uploader ?? '').replace(/^@/, '');
+  if (!tiktok) {
+    return {
+      platform: Platform.YOUTUBE,
+      externalId: info.id,
+      url: info.webpage_url ?? url,
+      title: (info.title || 'Видео').slice(0, 200),
+      channelName: info.channel || info.uploader || 'unknown',
+      channelId: info.channel_id || info.uploader_id || 'unknown',
+      views: info.view_count ?? 0,
+      likes: info.like_count ?? 0,
+      comments: info.comment_count ?? 0,
+      durationS: Math.round(info.duration ?? 0),
+      publishedAt: new Date((info.timestamp ?? Date.now() / 1000) * 1000).toISOString(),
+      isCreativeCommons: /creative commons/i.test(info.license ?? ''),
+      hasSpeech: true,
+    };
+  }
   return {
     platform: Platform.TIKTOK,
     externalId: info.id,

@@ -59,10 +59,19 @@ export function getDiscoveryProvider(platform: string): DiscoveryProvider {
   return new YoutubeDiscoveryProvider();
 }
 
-/** Загрузчик: реальная платформа или прямая ссылка на файл (API не нужны) → yt-dlp. */
+/** Адреса, которые генерирует заглушка поиска — для них синтетическое видео. */
+export function isMockUrl(url: string): boolean {
+  return /^https?:\/\/example\.com\//i.test(url);
+}
+
+/**
+ * Загрузчик: скачивание по ссылке API площадок не требует — любая настоящая ссылка
+ * (YouTube, TikTok, прямой файл) идёт через yt-dlp, даже если поиск/публикация
+ * площадки на заглушках. Синтетика — только для адресов заглушки.
+ */
 export function getDownloader(platform: string, url = ''): Downloader {
   if (isDirectMediaUrl(url)) return new YtDlpDownloader();
-  return isMockPlatform(platform) ? new MockDownloader() : new YtDlpDownloader();
+  return isMockPlatform(platform) && (isMockUrl(url) || !url) ? new MockDownloader() : new YtDlpDownloader();
 }
 
 export function getSttProvider(): SttProvider {

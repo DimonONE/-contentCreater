@@ -30,8 +30,20 @@ export type RightsStatus = (typeof RightsStatus)[keyof typeof RightsStatus];
 /** Статусы, при которых обработка/публикация запрещена (всегда, без переключателя). */
 export const BLOCKING_RIGHTS: RightsStatus[] = [RightsStatus.UNKNOWN, RightsStatus.REJECTED];
 
+/**
+ * Публикация разрешена только с подтверждёнными правами (ТЗ 2) — проверяется на всех
+ * уровнях: автоплан, создание/возврат публикации, «опубликовать сейчас», воркер.
+ */
 export function rightsConfirmed(status: RightsStatus): boolean {
   return !BLOCKING_RIGHTS.includes(status);
+}
+
+/**
+ * Подготовка (загрузка, нарезка, рендер) — для всего, кроме явного «Нет прав»:
+ * ролик можно собрать до получения лицензии и показать правообладателю.
+ */
+export function processingAllowed(status: RightsStatus): boolean {
+  return status !== RightsStatus.REJECTED;
 }
 
 // ─── Стейт-машина источника ────────────────────────────────────────────────

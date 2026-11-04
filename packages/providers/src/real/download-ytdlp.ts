@@ -44,6 +44,8 @@ export interface YtDlpInfo {
   uploader?: string;
   uploader_id?: string;
   channel?: string;
+  channel_id?: string;
+  license?: string;
   view_count?: number;
   like_count?: number;
   comment_count?: number;

@@ -1,9 +1,10 @@
 import { BadRequestException, Body, ConflictException, Controller, Get, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
-import { prisma, transition } from '@content-move/db';
+import { Prisma, prisma, transition } from '@content-move/db';
 import { publishEvent } from '@content-move/queue';
 import {
   ClipStatus,
   createManualClipDto,
+  createMontageDto,
   EntityType,
   JobType,
   patchClipDto,
@@ -34,10 +35,54 @@ export class ClipsController {
       include: {
         variants: true,
         // Для редактора границ: исходник для просмотра фрагмента.
-        source: { select: { id: true, title: true, originalKey: true, durationS: true } },
+        source: { select: { id: true, title: true, originalKey: true, durationS: true, rightsStatus: true } },
       },
       orderBy: { aiScore: 'desc' },
     });
+  }
+
+  /**
+   * Эдит: клип из динамичных шотов источника. Сразу одобрен (его заказал оператор) —
+   * шоты подберёт cut по анализу динамики; посмотреть можно после рендера.
+   */
+  @Post('montage')
+  async createMontage(@Body() body: unknown) {
+    const dto = parseOrThrow(createMontageDto, body);
+    const source = await prisma.sourceVideo.findUnique({ where: { id: dto.sourceVideoId } });
+    if (!source) throw new NotFoundException('Источник не найден');
+    if (!source.originalKey) throw new BadRequestException('Источник ещё не скачан');
+    if (dto.music !== 'auto' && dto.music !== 'none') {
+      const track = await prisma.musicTrack.findUnique({ where: { id: dto.music } });
+      if (!track?.fileKey) throw new BadRequestException('Трек не найден в библиотеке');
+    }
+    const clip = await prisma.clip.create({
+      data: {
+        sourceVideoId: source.id,
+        startMs: 0,
+        endMs: dto.targetS * 1000,
+        title: dto.title,
+        hookText: dto.hookText,
+        aiScore: 0,
+        status: ClipStatus.APPROVED,
+        music: dto.music,
+        musicMix: dto.musicMix,
+        cropMode: dto.cropMode,
+        montageTargetS: dto.targetS,
+      },
+    });
+    await enqueueJob(Queue.CLIP_CUT, JobType.CUT, 'clip', clip.id);
+    return clip;
+  }
+
+  /** Пересобрать эдит: новые шоты (например, после смены трека с другим темпом). */
+  @Post(':id/remontage')
+  async remontage(@Param('id') id: string) {
+    const clip = await prisma.clip.findUnique({ where: { id } });
+    if (!clip?.montageTargetS) throw new BadRequestException('Это не эдит');
+    if (BUSY.includes(clip.status)) throw new ConflictException('Клип уже обрабатывается');
+    await prisma.clip.update({ where: { id }, data: { segments: Prisma.DbNull, status: ClipStatus.APPROVED } });
+    await enqueueJob(Queue.CLIP_CUT, JobType.CUT, 'clip', id);
+    return { ok: true };
   }
 
   @Post('manual')
@@ -73,11 +118,14 @@ export class ClipsController {
     if (!clip) throw new NotFoundException();
 
     const boundsChanged = dto.startMs !== undefined || dto.endMs !== undefined || dto.cropMode !== undefined;
+    if (clip.montageTargetS && (dto.startMs !== undefined || dto.endMs !== undefined)) {
+      throw new BadRequestException('У эдита границы не правятся — используйте «Пересобрать»');
+    }
     if (boundsChanged) {
       // Пока клип режется/озвучивается/рендерится, границы менять нельзя — иначе
       // рендер соберёт смесь старых и новых границ.
       if (BUSY.includes(clip.status)) throw new ConflictException('Клип сейчас обрабатывается — дождитесь окончания');
-      validateBounds(dto.startMs ?? clip.startMs, dto.endMs ?? clip.endMs, clip.source.durationS);
+      if (!clip.montageTargetS) validateBounds(dto.startMs ?? clip.startMs, dto.endMs ?? clip.endMs, clip.source.durationS);
     }
 
     if (dto.music && !['auto', 'none'].includes(dto.music)) {

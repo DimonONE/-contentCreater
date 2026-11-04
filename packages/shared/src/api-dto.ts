@@ -93,12 +93,14 @@ export const createMusicTrackDto = z.object({
   license: z.nativeEnum(MusicLicense),
   sourceUrl: z.string().url().optional(),
   mood: z.nativeEnum(MusicMood).default(MusicMood.EPIC),
+  bpm: z.number().int().min(40).max(240).optional(),
   /** Прямая ссылка на аудиофайл — сервер скачает сам (иначе загрузка файлом). */
   fileUrl: z.string().url().optional(),
 });
 export type CreateMusicTrackDto = z.infer<typeof createMusicTrackDto>;
 
 export const patchMusicTrackDto = z.object({
+  bpm: z.number().int().min(40).max(240).nullable().optional(),
   title: z.string().min(1).max(200).optional(),
   artist: z.string().min(1).max(200).optional(),
   mood: z.nativeEnum(MusicMood).optional(),
@@ -117,6 +119,18 @@ export const patchClipDto = z.object({
   musicMix: z.nativeEnum(MusicMix).optional(),
 });
 export type PatchClipDto = z.infer<typeof patchClipDto>;
+
+/** Эдит: быстрая нарезка динамичных моментов источника под музыку. */
+export const createMontageDto = z.object({
+  sourceVideoId: z.string(),
+  targetS: z.number().int().min(10).max(60).default(30),
+  music: z.string().min(1).max(64).default('auto'),
+  musicMix: z.nativeEnum(MusicMix).default(MusicMix.DUCK),
+  cropMode: z.nativeEnum(CropMode).default(CropMode.CENTER_CROP),
+  title: z.string().max(100).default('Эдит'),
+  hookText: z.string().max(120).default(''),
+});
+export type CreateMontageDto = z.infer<typeof createMontageDto>;
 
 export const createManualClipDto = z.object({
   sourceVideoId: z.string(),

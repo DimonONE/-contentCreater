@@ -9,6 +9,7 @@
 import { prisma } from '@content-move/db';
 import { loadSettings, publishEvent } from '@content-move/queue';
 import {
+  BLOCKING_RIGHTS,
   ClipVariantStatus,
   Platform,
   PublicationStatus,
@@ -25,7 +26,13 @@ export async function autoplanReadyVariants(now = new Date()): Promise<number> {
 
   // READY-варианты без публикаций.
   const variants = await prisma.clipVariant.findMany({
-    where: { status: ClipVariantStatus.READY, publications: { none: {} } },
+    // Без подтверждённых прав в расписание не ставим: ролик ждёт лицензию (ТЗ 2).
+    // Как только права проставят — подхватится здесь же (публикаций у варианта ещё нет).
+    where: {
+      status: ClipVariantStatus.READY,
+      publications: { none: {} },
+      clip: { source: { rightsStatus: { notIn: BLOCKING_RIGHTS } } },
+    },
     include: { clip: { include: { source: true } } },
     take: 100,
   });

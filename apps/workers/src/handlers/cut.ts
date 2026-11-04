@@ -13,14 +13,20 @@ import {
   EntityType,
   ErrorCode,
   JobType,
+  pickMusicTrack,
+  planMontage,
   Queue,
+  shotLengthMs,
   WorkerError,
+  type Segment,
+  type SourceAnalysis,
 } from '@content-move/shared';
-import { cutAndCrop, downloadFile, keys, uploadFile } from '@content-move/media';
+import { analyzeDynamics, cutAndCrop, cutMontage, downloadFile, keys, uploadFile } from '@content-move/media';
 import { enqueue, publisher } from '../runtime.js';
 
-function boundsHash(clipId: string, lang: string, mode: string, startMs: number, endMs: number): string {
-  return createHash('sha1').update(`${clipId}:${lang}:${mode}:${startMs}:${endMs}`).digest('hex');
+function boundsHash(clipId: string, lang: string, mode: string, startMs: number, endMs: number, segments?: Segment[] | null): string {
+  const shots = segments ? JSON.stringify(segments) : '';
+  return createHash('sha1').update(`${clipId}:${lang}:${mode}:${startMs}:${endMs}:${shots}`).digest('hex');
 }
 
 export async function handleCut(ctx: WorkerContext): Promise<void> {
@@ -45,15 +51,47 @@ export async function handleCut(ctx: WorkerContext): Promise<void> {
   const rawAudio = join(ctx.tmpDir, `cm-raw-${clip.id}.wav`);
   await downloadFile(clip.source.originalKey, originalLocal);
 
-  await cutAndCrop({
-    input: originalLocal,
-    startMs: clip.startMs,
-    endMs: clip.endMs,
-    cropMode: clip.cropMode,
-    outVideo: rawVideo,
-    outAudio: rawAudio,
-    onProgress: (p) => void ctx.progress('cut', 10 + Math.round(p * 0.6)),
-  });
+  let segments = (clip.segments as Segment[] | null) ?? null;
+  if (clip.montageTargetS) {
+    // Эдит: шоты по анализу динамики источника (кэшируется у источника).
+    if (!segments || segments.length === 0) {
+      let analysis = clip.source.analysis as SourceAnalysis | null;
+      if (!analysis) {
+        await ctx.progress('analyze-dynamics', 15);
+        analysis = await analyzeDynamics(originalLocal);
+        await prisma.sourceVideo.update({ where: { id: clip.source.id }, data: { analysis: analysis as object } });
+      }
+      // Длина шота — по темпу трека, который ляжет на эдит (склейки в бит).
+      const tracks = await prisma.musicTrack.findMany({ where: { enabled: true } });
+      const track = pickMusicTrack(clip.music, tracks, settings.music, clip.id);
+      const shotMs = shotLengthMs(track?.bpm);
+      segments = planMontage(analysis, (clip.source.durationS ?? 0) * 1000, clip.montageTargetS * 1000, shotMs);
+      if (segments.length === 0) throw WorkerError.fatal(ErrorCode.UNKNOWN, 'Не нашлось динамичных моментов для эдита');
+      const totalMs = segments.reduce((sum, x) => sum + (x.endMs - x.startMs), 0);
+      // Длительность эдита — сумма шотов; startMs/endMs у эдита = 0..длина.
+      await prisma.clip.update({ where: { id: clip.id }, data: { segments: segments as unknown as object, startMs: 0, endMs: totalMs } });
+      clip.startMs = 0;
+      clip.endMs = totalMs;
+    }
+    await cutMontage({
+      input: originalLocal,
+      segments,
+      cropMode: clip.cropMode,
+      outVideo: rawVideo,
+      outAudio: rawAudio,
+      onProgress: (p) => void ctx.progress('cut', 20 + Math.round(p * 0.5)),
+    });
+  } else {
+    await cutAndCrop({
+      input: originalLocal,
+      startMs: clip.startMs,
+      endMs: clip.endMs,
+      cropMode: clip.cropMode,
+      outVideo: rawVideo,
+      outAudio: rawAudio,
+      onProgress: (p) => void ctx.progress('cut', 10 + Math.round(p * 0.6)),
+    });
+  }
 
   const rawKey = keys.rawClip(clip.id);
   const rawAudioKey = keys.rawAudio(clip.id);
@@ -68,7 +106,7 @@ export async function handleCut(ctx: WorkerContext): Promise<void> {
     await tx.clip.update({ where: { id: clip.id }, data: { rawKey, rawAudioKey } });
 
     for (const lang of settings.dubbing.targetLanguages) {
-      const hash = boundsHash(clip.id, lang, settings.dubbing.mode, clip.startMs, clip.endMs);
+      const hash = boundsHash(clip.id, lang, settings.dubbing.mode, clip.startMs, clip.endMs, segments);
       const existing = await tx.clipVariant.findUnique({ where: { clipId_lang: { clipId: clip.id, lang } } });
       // Границы/режим изменились — кэш озвучки и субтитров недействителен (ТЗ 9).
       const invalidate =

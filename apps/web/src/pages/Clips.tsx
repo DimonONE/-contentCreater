@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../lib/api.js';
 import { useMediaUrl } from '../lib/media.js';
@@ -36,13 +37,23 @@ function ClipCard({ c, onEdit, onSchedule }: { c: any; onEdit: () => void; onSch
   const ready = (c.variants ?? []).filter((v: any) => v.status === 'READY' && v.finalKey);
   const [lang, setLang] = useState<string | undefined>(ready[0]?.lang);
   const current = ready.find((v: any) => v.lang === lang) ?? ready[0];
+  // Без подтверждённых прав ролик готов, но публикация заблокирована (ТЗ 2).
+  const needsLicense = ['UNKNOWN', 'REJECTED'].includes(c.source?.rightsStatus);
+  const shots = Array.isArray(c.segments) ? c.segments.length : 0;
   return (
     <div className="card">
       <ClipPreview variant={current} />
       <div className="font-medium">{c.title}</div>
       <div className="mb-2 text-xs text-slate-400">
-        score {c.aiScore} · {Math.round((c.endMs - c.startMs) / 1000)} с
+        {c.montageTargetS ? `эдит · ${shots} шотов` : `score ${c.aiScore}`} · {Math.round((c.endMs - c.startMs) / 1000)} с
+        {c.source?.title && <> · <Link className="text-blue-600" to={`/sources/${c.source.id}`}>{c.source.title}</Link></>}
       </div>
+      {needsLicense && (
+        <div className="mb-2 rounded bg-amber-50 px-2 py-1.5 text-xs text-amber-800">
+          🔒 <b>Нужна лицензия.</b> Ролик готов, но публикация заблокирована, пока у источника не подтверждены права.{' '}
+          <Link className="underline" to={`/sources/${c.source.id}`}>Проставить права</Link>
+        </div>
+      )}
       <div className="mb-2 flex flex-wrap gap-1 text-xs">
         {(c.variants ?? []).map((v: any) => (
           <button
@@ -63,7 +74,7 @@ function ClipCard({ c, onEdit, onSchedule }: { c: any; onEdit: () => void; onSch
             Скачать {current.lang}
           </a>
         )}
-        {ready.map((v: any) => (
+        {!needsLicense && ready.map((v: any) => (
           <button key={v.id} className="btn-sm btn-blue" onClick={() => onSchedule(v.id)}>
             Запланировать {v.lang}
           </button>

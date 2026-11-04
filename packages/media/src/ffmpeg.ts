@@ -113,10 +113,12 @@ export async function cutAndCrop(params: {
   await ensureDir(params.outVideo);
   const ss = (params.startMs / 1000).toFixed(3);
   const t = (durMs / 1000).toFixed(3);
-  // -ss после -i для точной нарезки (ТЗ 6.4).
+  // -ss до -i: при перекодировании нарезка точная (ffmpeg декодирует от ближайшего
+  // ключевого кадра и отбрасывает лишнее), но без декодирования всего видео с начала —
+  // иначе фрагмент с 9-й минуты фильма режется минутами.
   await runFfmpeg(
     [
-      '-i', params.input, '-ss', ss, '-t', t,
+      '-ss', ss, '-t', t, '-i', params.input,
       '-vf', cropFilter[params.cropMode],
       '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-r', '30',
       // Без глав/метаданных исходника (главы mkv превращаются в лишнюю дорожку mp4).
@@ -126,7 +128,86 @@ export async function cutAndCrop(params: {
     durMs,
     params.onProgress,
   );
-  await runFfmpeg(['-i', params.input, '-ss', ss, '-t', t, '-vn', '-ac', '2', params.outAudio], durMs);
+  await runFfmpeg(['-ss', ss, '-t', t, '-i', params.input, '-vn', '-ac', '2', params.outAudio], durMs);
+}
+
+/**
+ * Эдит: шоты склеиваются одной командой — каждый вход со своим -ss/-t (быстрая точная
+ * перемотка), кадрирование 9:16 на каждом шоте, затем concat видео и звука.
+ */
+export async function cutMontage(params: {
+  input: string;
+  segments: { startMs: number; endMs: number }[];
+  cropMode: CropMode;
+  outVideo: string;
+  outAudio: string;
+  onProgress?: ProgressCb;
+}): Promise<void> {
+  const totalMs = params.segments.reduce((s, x) => s + (x.endMs - x.startMs), 0);
+  if (MOCK) {
+    await placeholder(params.outVideo, 'raw.mp4');
+    await placeholder(params.outAudio, 'raw.wav');
+    params.onProgress?.(100);
+    return;
+  }
+  await ensureDir(params.outVideo);
+  const inputs = params.segments.flatMap((x) => [
+    '-ss', (x.startMs / 1000).toFixed(3), '-t', ((x.endMs - x.startMs) / 1000).toFixed(3), '-i', params.input,
+  ]);
+  const n = params.segments.length;
+  const graph = [
+    ...params.segments.map(
+      (_, i) =>
+        `[${i}:v]${cropFilter[params.cropMode]},fps=30,setsar=1,format=yuv420p[v${i}];` +
+        `[${i}:a]aformat=sample_rates=48000:channel_layouts=stereo[a${i}]`,
+    ),
+    `${params.segments.map((_, i) => `[v${i}][a${i}]`).join('')}concat=n=${n}:v=1:a=1[v][a]`,
+  ].join(';');
+  await runFfmpeg(
+    [
+      ...inputs,
+      '-filter_complex', graph,
+      '-map', '[v]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
+      '-map_chapters', '-1', '-map_metadata', '-1', '-an', params.outVideo,
+      '-map', '[a]', '-ac', '2', params.outAudio,
+    ],
+    totalMs,
+    params.onProgress,
+  );
+}
+
+/**
+ * Анализ динамики источника для эдита: смены сцен (по уменьшенной копии, 6 к/с) и
+ * громкость RMS каждые 0.5 с (по звуку 8 кГц). Два прохода — оба дешёвые.
+ */
+export async function analyzeDynamics(input: string): Promise<{ stepMs: number; loudDb: number[]; scenesMs: number[] }> {
+  const stepMs = 500;
+  if (MOCK) return { stepMs, loudDb: Array.from({ length: 1200 }, (_, i) => -30 + 15 * Math.sin(i / 7)), scenesMs: [] };
+  const scenesOut = await ffmpegStderr([
+    '-i', input, '-an', '-vf', "fps=6,scale=320:-2,select='gt(scene,0.3)',showinfo", '-f', 'null', '-',
+  ]);
+  const scenesMs = [...scenesOut.matchAll(/pts_time:([\d.]+)/g)].map((m) => Math.round(parseFloat(m[1]!) * 1000));
+  const loudOut = await ffmpegStderr([
+    '-i', input, '-vn', '-af',
+    'aresample=8000,asetnsamples=n=4000:p=0,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level',
+    '-f', 'null', '-',
+  ]);
+  const loudDb = [...loudOut.matchAll(/lavfi\.astats\.Overall\.RMS_level=(-?[\d.]+|-inf|inf|nan)/g)].map((m) => {
+    const v = parseFloat(m[1]!);
+    return Number.isFinite(v) ? v : -90;
+  });
+  return { stepMs, loudDb, scenesMs };
+}
+
+/** ffmpeg с выводом в stderr (showinfo/ametadata печатают туда), без -progress. */
+function ffmpegStderr(args: string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(FFMPEG, ['-hide_banner', '-nostats', ...args]);
+    let err = '';
+    proc.stderr.on('data', (b: Buffer) => (err += b.toString()));
+    proc.on('error', reject);
+    proc.on('close', (code) => (code === 0 ? resolve(err) : reject(new Error(`ffmpeg ${code}: ${err.slice(-300)}`))));
+  });
 }
 
 export interface RenderParams {
