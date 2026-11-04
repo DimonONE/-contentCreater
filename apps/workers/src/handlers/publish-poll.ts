@@ -33,7 +33,7 @@ export async function handlePublishPoll(ctx: WorkerContext): Promise<void> {
 
   const accessToken = decryptToken(pub.account.accessTokenEnc ?? '');
   const pb = getPublisher(pub.account.platform);
-  const status = await pb.checkStatus(pub.externalPostId, accessToken);
+  const status = await pb.checkStatus(pub.externalPostId, accessToken, pub.account.handle);
 
   if (status.state === 'failed') {
     await transition(EntityType.PUBLICATION, pub.id, pub.status, PublicationStatus.FAILED, {

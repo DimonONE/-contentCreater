@@ -85,5 +85,7 @@ export interface PublishResult {
 export interface PublishStatus {
   state: 'processing' | 'published' | 'failed';
   url?: string;
+  /** ID опубликованного поста (у TikTok отличается от publish_id) */
+  postId?: string;
   error?: string;
 }

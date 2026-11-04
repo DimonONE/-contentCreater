@@ -13,6 +13,7 @@ import {
   type PublishStatus,
 } from '@content-move/shared';
 import type { CreatorInfo, Publisher, PublishInput } from '../types.js';
+import { tiktokPostUrl } from './tiktok-oauth.js';
 
 const API = 'https://open.tiktokapis.com/v2';
 
@@ -115,23 +116,26 @@ export class TiktokPublisher implements Publisher {
     return { externalId: publish_id, url: '' };
   }
 
-  async checkStatus(externalId: string, accessToken: string): Promise<PublishStatus> {
+  async checkStatus(externalId: string, accessToken: string, accountHandle?: string | null): Promise<PublishStatus> {
     const res = await fetch(`${API}/post/publish/status/fetch/`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ publish_id: externalId }),
     });
-    const data = (await res.json()) as {
-      data?: { status: string; publicaly_available_post_id?: string[] };
+    const data = (await res.json().catch(() => ({}))) as {
+      data?: { status: string; fail_reason?: string; publicaly_available_post_id?: (string | number)[] };
       error?: { code: string; message: string };
     };
     this.throwOnError(data.error);
     const status = data.data?.status;
     if (status === 'PUBLISH_COMPLETE') {
+      // ID поста есть только у публичных постов; у приватных (SELF_ONLY) ссылки нет.
       const postId = data.data?.publicaly_available_post_id?.[0];
-      return { state: 'published', url: postId ? `https://www.tiktok.com/video/${postId}` : '' };
+      return postId
+        ? { state: 'published', postId: String(postId), url: tiktokPostUrl(String(postId), accountHandle) }
+        : { state: 'published', url: '' };
     }
-    if (status === 'FAILED') return { state: 'failed', error: 'tiktok publish failed' };
+    if (status === 'FAILED') return { state: 'failed', error: `TikTok: ${data.data?.fail_reason ?? 'публикация не прошла'}` };
     return { state: 'processing' };
   }
 

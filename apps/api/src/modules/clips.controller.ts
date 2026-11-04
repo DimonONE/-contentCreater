@@ -33,7 +33,13 @@ export class ClipsController {
     return prisma.clip.findMany({
       where: { status: status as ClipStatus | undefined, sourceVideoId: sourceId || undefined },
       include: {
-        variants: true,
+        variants: {
+          include: {
+            publications: {
+              select: { id: true, status: true, scheduledAt: true, externalUrl: true, account: { select: { platform: true, language: true, displayName: true } } },
+            },
+          },
+        },
         // Для редактора границ: исходник для просмотра фрагмента.
         source: { select: { id: true, title: true, originalKey: true, durationS: true, rightsStatus: true } },
       },

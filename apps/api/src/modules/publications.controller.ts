@@ -41,7 +41,10 @@ export class PublicationsController {
         status: status as PublicationStatus | undefined,
         scheduledAt: from || to ? { gte: from ? new Date(from) : undefined, lte: to ? new Date(to) : undefined } : undefined,
       },
-      include: { account: true, variant: { include: { clip: true } } },
+      include: {
+        account: { select: { id: true, platform: true, language: true, displayName: true, handle: true } },
+        variant: { include: { clip: { select: { id: true, title: true, source: { select: { rightsStatus: true } } } } } },
+      },
       orderBy: { scheduledAt: 'asc' },
     });
   }
@@ -53,31 +56,37 @@ export class PublicationsController {
     if (!variant) throw new NotFoundException('Вариант клипа не найден');
     await assertLicensed(variant.id);
 
-    let accountId = dto.platformAccountId;
-    if (!accountId) {
-      const acc = await prisma.platformAccount.findFirst({
-        where: { language: variant.lang, status: 'ACTIVE', platform: Platform.YOUTUBE },
-      });
-      if (!acc) throw new BadRequestException('Нет аккаунта для языка варианта');
-      accountId = acc.id;
-    }
-    const account = await prisma.platformAccount.findUnique({ where: { id: accountId } });
-    if (!account) throw new NotFoundException('Аккаунт не найден');
+    // Без аккаунта — во все активные аккаунты языка варианта (TikTok и YouTube);
+    // где публикация уже есть — пропускаем (уникальность вариант+аккаунт).
+    const accounts = dto.platformAccountId
+      ? await prisma.platformAccount.findMany({ where: { id: dto.platformAccountId } })
+      : await prisma.platformAccount.findMany({ where: { language: variant.lang, status: 'ACTIVE' } });
+    if (accounts.length === 0) throw new BadRequestException(`Нет активных аккаунтов для языка ${variant.lang.toUpperCase()} — подключите в «Аккаунтах»`);
+    const existing = await prisma.publication.findMany({ where: { clipVariantId: variant.id }, select: { platformAccountId: true } });
+    const taken = new Set(existing.map((e) => e.platformAccountId));
+    const targets = accounts.filter((a) => !taken.has(a.id));
+    if (targets.length === 0) throw new BadRequestException('Публикации для этого ролика уже созданы — смотрите «Публикации»');
 
+    const clip = await prisma.clip.findUnique({ where: { id: variant.clipId }, select: { title: true } });
     const scheduledAt = dto.slot === 'next' ? new Date(Date.now() + 3600_000) : dto.scheduledAt ? new Date(dto.scheduledAt) : null;
-
-    return prisma.publication.create({
-      data: {
-        clipVariantId: dto.clipVariantId,
-        platformAccountId: accountId,
-        scheduledAt,
-        status: scheduledAt ? PublicationStatus.SCHEDULED : PublicationStatus.DRAFT,
-        title: dto.title ?? '',
-        description: dto.description ?? '',
-        hashtags: dto.hashtags ?? [],
-        privacy: dto.privacy ?? (account.auditMode === 'PRIVATE_ONLY' ? 'PRIVATE' : 'PUBLIC'),
-      },
-    });
+    const created = [];
+    for (const account of targets) {
+      created.push(
+        await prisma.publication.create({
+          data: {
+            clipVariantId: variant.id,
+            platformAccountId: account.id,
+            scheduledAt,
+            status: scheduledAt ? PublicationStatus.SCHEDULED : PublicationStatus.DRAFT,
+            title: dto.title ?? clip?.title ?? '',
+            description: dto.description ?? '',
+            hashtags: dto.hashtags ?? [],
+            privacy: dto.privacy ?? (account.auditMode === 'PRIVATE_ONLY' ? 'PRIVATE' : 'PUBLIC'),
+          },
+        }),
+      );
+    }
+    return created;
   }
 
   @Patch(':id')
@@ -118,6 +127,29 @@ export class PublicationsController {
         hashtags: dto.hashtags ?? undefined,
       },
     });
+  }
+
+  /** Карточка публикации: клип, исходник, аккаунт и история попыток (задачи воркеров). */
+  @Get(':id')
+  async get(@Param('id') id: string) {
+    const pub = await prisma.publication.findUnique({
+      where: { id },
+      include: {
+        account: { select: { id: true, platform: true, language: true, displayName: true, handle: true, status: true, auditMode: true } },
+        variant: {
+          include: {
+            clip: { select: { id: true, title: true, montageTargetS: true, source: { select: { id: true, title: true, rightsStatus: true, url: true } } } },
+          },
+        },
+      },
+    });
+    if (!pub) throw new NotFoundException();
+    const jobs = await prisma.job.findMany({
+      where: { entityType: 'publication', entityId: id },
+      orderBy: { createdAt: 'asc' },
+      select: { id: true, type: true, status: true, attempt: true, error: true, createdAt: true, finishedAt: true, durationMs: true },
+    });
+    return { ...pub, jobs, licensed: rightsConfirmed(pub.variant.clip.source.rightsStatus) };
   }
 
   @Post(':id/publish-now')

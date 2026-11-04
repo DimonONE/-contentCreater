@@ -6,7 +6,7 @@ import interactionPlugin from '@fullcalendar/interaction';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../lib/api.js';
 import { useIsPhone } from '../lib/useMedia.js';
-import { Sheet } from '../components/Sheet.js';
+import { PublicationSheet } from '../components/PublicationSheet.js';
 
 const COLORS: Record<string, string> = { YOUTUBE: '#dc2626', TIKTOK: '#0f172a' };
 // Перенос/отмена возможны только до QUEUED (ТЗ 5).
@@ -30,90 +30,6 @@ function toLocalInput(d: Date): string {
 }
 
 const dayKey = (d: Date) => toLocalInput(d).slice(0, 10);
-
-function PublicationSheet({ pub, onClose }: { pub: any | null; onClose: () => void }) {
-  const qc = useQueryClient();
-  const [when, setWhen] = useState('');
-  const [title, setTitle] = useState<string>(pub?.title ?? '');
-  const [description, setDescription] = useState<string>(pub?.description ?? '');
-  const [hashtags, setHashtags] = useState<string>((pub?.hashtags ?? []).join(' '));
-  const done = () => {
-    qc.invalidateQueries();
-    onClose();
-  };
-  const move = useMutation({ mutationFn: (scheduledAt: string) => api.patch(`/publications/${pub.id}`, { scheduledAt }), onSuccess: done });
-  const publishNow = useMutation({ mutationFn: () => api.post(`/publications/${pub.id}/publish-now`), onSuccess: done });
-  const cancel = useMutation({ mutationFn: () => api.patch(`/publications/${pub.id}`, { status: 'CANCELLED' }), onSuccess: done });
-  const setStatus = useMutation({
-    mutationFn: (status: 'DRAFT' | 'SCHEDULED') =>
-      api.patch(`/publications/${pub.id}`, { status, ...(status === 'SCHEDULED' && when ? { scheduledAt: new Date(when).toISOString() } : {}) }),
-    onSuccess: done,
-  });
-  const saveTexts = useMutation({
-    mutationFn: () =>
-      api.patch(`/publications/${pub.id}`, {
-        title,
-        description,
-        hashtags: hashtags.split(/[\s,]+/).filter(Boolean).map((h) => (h.startsWith('#') ? h : `#${h}`)),
-      }),
-    onSuccess: done,
-  });
-
-  if (!pub) return null;
-  const editable = EDITABLE.includes(pub.status);
-  const value = when || (pub.scheduledAt ? toLocalInput(new Date(pub.scheduledAt)) : '');
-  const error = (move.error ?? publishNow.error ?? cancel.error ?? saveTexts.error ?? setStatus.error) as Error | null;
-  const textsChanged = title !== (pub.title ?? '') || description !== (pub.description ?? '') || hashtags !== (pub.hashtags ?? []).join(' ');
-
-  return (
-    <Sheet open title={pub.title || 'Публикация'} onClose={onClose}>
-      <div className="mb-4 text-sm text-slate-500">
-        {pub.account?.platform} · {pub.account?.displayName} · {STATUS_LABEL[pub.status] ?? pub.status}
-        {pub.scheduledAt && <div>{new Date(pub.scheduledAt).toLocaleString()}</div>}
-        {pub.externalUrl && (
-          <a className="text-blue-600 underline" href={pub.externalUrl} target="_blank" rel="noreferrer">Открыть пост</a>
-        )}
-      </div>
-      {editable ? (
-        <div className="flex flex-col gap-3">
-          <button className="btn btn-blue w-full" disabled={publishNow.isPending} onClick={() => publishNow.mutate()}>
-            Опубликовать сейчас
-          </button>
-          <div className="flex gap-2">
-            <input type="datetime-local" className="input flex-1" value={value} onChange={(e) => setWhen(e.target.value)} />
-            <button className="btn btn-dark" disabled={!when || move.isPending} onClick={() => move.mutate(new Date(when).toISOString())}>
-              Перенести
-            </button>
-          </div>
-          <details className="rounded border border-slate-200 p-3" open={!pub.title}>
-            <summary className="cursor-pointer text-sm font-medium">Заголовок, описание, хэштеги</summary>
-            <div className="mt-3 flex flex-col gap-2">
-              <input className="input" maxLength={100} placeholder="Заголовок" value={title} onChange={(e) => setTitle(e.target.value)} />
-              <textarea className="input min-h-[96px] py-2" placeholder="Описание (для CC — атрибуция автора)" value={description} onChange={(e) => setDescription(e.target.value)} />
-              <input className="input" placeholder="#хэштеги через пробел" value={hashtags} onChange={(e) => setHashtags(e.target.value)} />
-              <button className="btn btn-dark" disabled={!textsChanged || saveTexts.isPending} onClick={() => saveTexts.mutate()}>Сохранить тексты</button>
-            </div>
-          </details>
-          {pub.status === 'SCHEDULED' ? (
-            <button className="btn btn-ghost w-full" disabled={setStatus.isPending} onClick={() => setStatus.mutate('DRAFT')}>
-              Снять с расписания (в черновик)
-            </button>
-          ) : (
-            <button className="btn btn-green w-full" disabled={setStatus.isPending} onClick={() => setStatus.mutate('SCHEDULED')}>
-              Запланировать на {when ? 'выбранное' : 'указанное'} время
-            </button>
-          )}
-          <button className="btn btn-ghost w-full text-red-600" disabled={cancel.isPending} onClick={() => cancel.mutate()}>
-            Отменить публикацию
-          </button>
-        </div>
-      ) : (
-        <div className="text-sm text-slate-500">Публикация уже в обработке или завершена — изменить нельзя.</div>
-      )}
-      {error && <div className="mt-3 text-sm text-red-600">{error.message}</div>}
-    </Sheet>
-  );
-}
 
 /** Телефон: повестка по дням вместо сетки (ТЗ 10.1). */
 function Agenda({ pubs, onOpen }: { pubs: any[]; onOpen: (p: any) => void }) {
@@ -170,7 +86,6 @@ export default function Calendar() {
   });
 
   const pubs = data ?? [];
-  const opened = pubs.find((p) => p.id === openId) ?? null;
 
   const events = pubs
     .filter((p) => p.scheduledAt)
@@ -205,7 +120,7 @@ export default function Calendar() {
           <p className="mt-2 text-xs text-slate-400">Перетащите событие для переноса. Клик — действия: опубликовать сейчас, перенести, отменить (до статуса QUEUED).</p>
         </>
       )}
-      <PublicationSheet key={openId ?? 'none'} pub={opened} onClose={() => setOpenId(null)} />
+      <PublicationSheet id={openId} onClose={() => setOpenId(null)} />
     </div>
   );
 }

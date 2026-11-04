@@ -119,6 +119,8 @@ model PlatformAccount {
   platform       Platform
   language       String // ru | en
   displayName    String        @map("display_name")
+  /// @username на платформе — для ссылок на посты (TikTok: tiktok.com/@username/video/ID)
+  handle         String?
   externalId     String        @map("external_id")
   accessTokenEnc String?       @map("access_token_enc")
   refreshTokenEnc String?      @map("refresh_token_enc")

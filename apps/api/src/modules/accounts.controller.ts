@@ -7,7 +7,7 @@ import {
   isMockPlatform,
   tiktokAuthorizeUrl,
   tiktokConfigured,
-  tiktokDisplayName,
+  tiktokUserInfo,
   tiktokExchangeCode,
 } from '@content-move/providers';
 import { Public } from '../common/auth.guard.js';
@@ -55,8 +55,24 @@ function hmac(value: string): string {
 @Controller('accounts')
 export class AccountsController {
   @Get()
-  list() {
-    return prisma.platformAccount.findMany({ orderBy: [{ platform: 'asc' }, { language: 'asc' }] });
+  async list() {
+    const accounts = await prisma.platformAccount.findMany({ orderBy: [{ platform: 'asc' }, { language: 'asc' }] });
+    // Тестовый аккаунт — на платформе в режиме заглушек: публикации туда никуда не уходят.
+    return accounts.map(({ accessTokenEnc: _a, refreshTokenEnc: _r, ...a }) => ({ ...a, mock: isMockPlatform(a.platform) }));
+  }
+
+  /** Режим платформ для экрана «Аккаунты»: что подключено и что сделать дальше. */
+  @Get('platforms')
+  platforms() {
+    const https = BASE().startsWith('https://');
+    return [Platform.TIKTOK, Platform.YOUTUBE].map((platform) => ({
+      platform,
+      mode: isMockPlatform(platform) ? 'mock' : 'real',
+      keys: platform === Platform.TIKTOK ? tiktokConfigured() : Boolean(process.env.YOUTUBE_CLIENT_ID),
+      https,
+      publicUrl: BASE(),
+      redirectUri: redirectUri(platform),
+    }));
   }
 
   /** Старт OAuth: возвращает URL авторизации платформы (ТЗ 9). */
@@ -110,10 +126,12 @@ export class AccountsController {
 
       // Реальный TikTok: код → токены (access 24 ч, refresh 365 дней).
       const tokens = await tiktokExchangeCode(code, redirectUri(platform));
-      const name = (await tiktokDisplayName(tokens.accessToken)) ?? `TikTok ${language.toUpperCase()}`;
+      const info = await tiktokUserInfo(tokens.accessToken);
+      const name = info.displayName ?? `TikTok ${language.toUpperCase()}`;
       await this.save(platform, language, {
         externalId: tokens.openId,
         displayName: name,
+        handle: info.username,
         accessToken: tokens.accessToken,
         refreshToken: tokens.refreshToken,
         expiresAt: tokens.expiresAt,
@@ -134,7 +152,7 @@ export class AccountsController {
   private async save(
     platform: Platform,
     language: string,
-    a: { externalId: string; displayName: string; accessToken: string; refreshToken: string; expiresAt: Date; scopes: string[] },
+    a: { externalId: string; displayName: string; handle?: string | null; accessToken: string; refreshToken: string; expiresAt: Date; scopes: string[] },
   ) {
     const tokens = {
       accessTokenEnc: encryptToken(a.accessToken),
@@ -149,6 +167,7 @@ export class AccountsController {
         platform,
         language,
         displayName: a.displayName,
+        handle: a.handle ?? null,
         externalId: a.externalId,
         timezone: language === 'ru' ? 'Europe/Moscow' : 'America/New_York',
         // Неаудированное приложение TikTok публикует только приватно (ТЗ 2).
@@ -156,7 +175,7 @@ export class AccountsController {
         ...tokens,
       },
       // Повторное подключение того же аккаунта: свежие токены, язык как выбран сейчас.
-      update: { ...tokens, language, displayName: a.displayName },
+      update: { ...tokens, language, displayName: a.displayName, handle: a.handle ?? undefined },
     });
   }
 }

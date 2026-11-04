@@ -140,7 +140,7 @@ export interface Publisher {
   readonly name: string;
   readonly platform: string;
   publish(input: PublishInput): Promise<PublishResult>;
-  checkStatus(externalId: string, accessToken: string): Promise<PublishStatus>;
+  checkStatus(externalId: string, accessToken: string, accountHandle?: string | null): Promise<PublishStatus>;
   /** TikTok: creator info перед постом (доступная приватность, макс. длительность). */
   getCreatorInfo?(accessToken: string): Promise<CreatorInfo>;
   /** Сбор статистики (опционально, 24/72 ч). */

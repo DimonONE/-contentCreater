@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { PLATFORM_ICON, StatusBadge } from '../lib/publications.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../lib/api.js';
 import { useMediaUrl } from '../lib/media.js';
@@ -67,6 +68,24 @@ function ClipCard({ c, onEdit, onSchedule }: { c: any; onEdit: () => void; onSch
           </button>
         ))}
       </div>
+      {/* Куда и когда уходит ролик — по нажатию карточка публикации */}
+      {(c.variants ?? []).some((v: any) => v.publications?.length) && (
+        <div className="mb-2 flex flex-col gap-1">
+          {(c.variants ?? []).flatMap((v: any) =>
+            (v.publications ?? [])
+              .filter((p: any) => p.status !== 'CANCELLED')
+              .map((p: any) => (
+                <Link key={p.id} to={`/publications?id=${p.id}`} className="flex items-center justify-between gap-2 rounded border border-slate-200 px-2 py-1.5 text-xs hover:bg-slate-50">
+                  <span className="truncate">
+                    {PLATFORM_ICON[p.account?.platform]} {p.account?.displayName}
+                    {p.scheduledAt && p.status !== 'PUBLISHED' && ` · ${new Date(p.scheduledAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}`}
+                  </span>
+                  <StatusBadge status={p.status} />
+                </Link>
+              )),
+          )}
+        </div>
+      )}
       <div className="flex flex-wrap gap-1">
         <button className="btn-sm btn-dark" onClick={onEdit}>Изменить</button>
         {current && (
@@ -74,7 +93,7 @@ function ClipCard({ c, onEdit, onSchedule }: { c: any; onEdit: () => void; onSch
             Скачать {current.lang}
           </a>
         )}
-        {!needsLicense && ready.map((v: any) => (
+        {!needsLicense && ready.filter((v: any) => !v.publications?.length).map((v: any) => (
           <button key={v.id} className="btn-sm btn-blue" onClick={() => onSchedule(v.id)}>
             Запланировать {v.lang}
           </button>

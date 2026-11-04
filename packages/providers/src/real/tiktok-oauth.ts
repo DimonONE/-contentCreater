@@ -9,7 +9,8 @@ const AUTH_URL = 'https://www.tiktok.com/v2/auth/authorize/';
 const TOKEN_URL = 'https://open.tiktokapis.com/v2/oauth/token/';
 const USER_URL = 'https://open.tiktokapis.com/v2/user/info/';
 
-export const TIKTOK_SCOPES = ['user.info.basic', 'video.upload', 'video.publish'];
+// user.info.profile — ради username (ссылка на пост tiktok.com/@username/video/ID).
+export const TIKTOK_SCOPES = ['user.info.basic', 'user.info.profile', 'video.upload', 'video.publish'];
 
 export interface TiktokTokens {
   accessToken: string;
@@ -75,12 +76,19 @@ export function tiktokRefresh(refreshToken: string): Promise<TiktokTokens> {
   return tokenRequest({ grant_type: 'refresh_token', refresh_token: refreshToken });
 }
 
-/** Имя аккаунта для панели. Ошибку не пробрасываем — имя не критично. */
-export async function tiktokDisplayName(accessToken: string): Promise<string | null> {
-  const res = await fetch(`${USER_URL}?fields=open_id,display_name`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  }).catch(() => null);
-  if (!res?.ok) return null;
-  const data = (await res.json().catch(() => ({}))) as { data?: { user?: { display_name?: string } } };
-  return data.data?.user?.display_name ?? null;
+/** Имя и @username аккаунта для панели и ссылок. Ошибки не пробрасываем — не критично. */
+export async function tiktokUserInfo(accessToken: string): Promise<{ displayName: string | null; username: string | null }> {
+  const get = async (fields: string) => {
+    const res = await fetch(`${USER_URL}?fields=${fields}`, { headers: { Authorization: `Bearer ${accessToken}` } }).catch(() => null);
+    if (!res?.ok) return null;
+    return ((await res.json().catch(() => ({}))) as { data?: { user?: { display_name?: string; username?: string } } }).data?.user ?? null;
+  };
+  // username требует user.info.profile — если scope не выдан, берём хотя бы имя.
+  const user = (await get('open_id,display_name,username')) ?? (await get('open_id,display_name'));
+  return { displayName: user?.display_name ?? null, username: user?.username ?? null };
+}
+
+/** Ссылка на пост: с @username — каноническая, без него — короткая мобильная (редиректит). */
+export function tiktokPostUrl(postId: string, username?: string | null): string {
+  return username ? `https://www.tiktok.com/@${username}/video/${postId}` : `https://m.tiktok.com/v/${postId}.html`;
 }

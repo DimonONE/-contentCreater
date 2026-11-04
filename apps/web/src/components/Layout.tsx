@@ -7,6 +7,7 @@ const NAV = [
   { to: '/pipeline', label: 'Пайплайн', icon: '🧩' },
   { to: '/sources', label: 'Источники', icon: '🎞️' },
   { to: '/clips', label: 'Клипы', icon: '▶️' },
+  { to: '/publications', label: 'Публикации', icon: '🚀' },
   { to: '/calendar', label: 'Календарь', icon: '📅' },
   { to: '/errors', label: 'Ошибки и очереди', icon: '⚠️' },
   { to: '/accounts', label: 'Аккаунты', icon: '👤' },
@@ -17,7 +18,7 @@ const NAV = [
 ];
 
 // Частые экраны — в нижней панели вкладок на телефоне (ТЗ 10.1).
-const TABS = ['/pipeline', '/sources', '/clips', '/calendar'];
+const TABS = ['/sources', '/clips', '/publications', '/calendar'];
 
 const navItemClass = ({ isActive }: { isActive: boolean }) =>
   `flex min-h-[44px] items-center gap-3 rounded-md px-3 text-sm sm:min-h-[36px] ${

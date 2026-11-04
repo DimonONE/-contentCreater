@@ -14,6 +14,7 @@ import Rules from './pages/Rules.js';
 import Settings from './pages/Settings.js';
 import Channels from './pages/Channels.js';
 import Music from './pages/Music.js';
+import Publications from './pages/Publications.js';
 
 export default function App() {
   useRealtime();
@@ -33,6 +34,7 @@ export default function App() {
         <Route path="/rules" element={<Rules />} />
         <Route path="/channels" element={<Channels />} />
         <Route path="/music" element={<Music />} />
+        <Route path="/publications" element={<Publications />} />
         <Route path="/settings" element={<Settings />} />
       </Route>
     </Routes>
