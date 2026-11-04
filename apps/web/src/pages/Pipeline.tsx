@@ -1,4 +1,5 @@
 import { useRef } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../lib/api.js';
 
@@ -7,6 +8,7 @@ interface Card {
   title: string;
   kind: 'source' | 'clip' | 'publication';
   status: string;
+  sourceId?: string;
 }
 
 const COLUMNS: { key: string; label: string; match: (c: Card) => boolean }[] = [
@@ -42,8 +44,8 @@ export default function Pipeline() {
   });
 
   const cards: Card[] = [
-    ...(sources.data?.items ?? []).map((s) => ({ id: s.id, title: s.title, kind: 'source' as const, status: s.status })),
-    ...(clips.data ?? []).map((c) => ({ id: c.id, title: c.title, kind: 'clip' as const, status: c.status })),
+    ...(sources.data?.items ?? []).map((s) => ({ id: s.id, title: s.title, kind: 'source' as const, status: s.status, sourceId: s.id })),
+    ...(clips.data ?? []).map((c) => ({ id: c.id, title: c.title, kind: 'clip' as const, status: c.status, sourceId: c.sourceVideoId })),
     ...(pubs.data ?? []).map((p) => ({ id: p.id, title: p.title || 'Публикация', kind: 'publication' as const, status: p.status })),
   ];
 
@@ -79,12 +81,20 @@ export default function Pipeline() {
             <div className="flex flex-col gap-2">
               {col.cards.slice(0, 50).map((c) => (
                 <div key={`${c.kind}-${c.id}`} className="rounded border bg-white p-2 text-sm sm:text-xs">
-                  <div className="mb-1 line-clamp-2 font-medium">{c.title}</div>
+                  {c.sourceId ? (
+                    <Link to={`/sources/${c.sourceId}`} className="mb-1 line-clamp-2 font-medium text-blue-700">{c.title}</Link>
+                  ) : (
+                    <div className="mb-1 line-clamp-2 font-medium">{c.title}</div>
+                  )}
                   <div className="text-xs text-slate-400">{c.kind} · {c.status}</div>
                   {(col.key === 'found' || col.key === 'review' || (col.key === 'errors' && c.kind === 'source')) && (
                     <div className="mt-2 flex gap-1">
-                      {(col.key === 'found' || col.key === 'review') && (
+                      {col.key === 'found' && (
                         <button className="btn-sm btn-green flex-1 sm:flex-none" onClick={() => approve.mutate(c)}>Одобрить</button>
+                      )}
+                      {/* Клип одобряют после просмотра — в карточке источника */}
+                      {col.key === 'review' && c.sourceId && (
+                        <Link className="btn-sm btn-green flex-1 sm:flex-none" to={`/sources/${c.sourceId}`}>Проверить</Link>
                       )}
                       {col.key === 'errors' && c.kind === 'source' && (
                         <button className="btn-sm btn-amber flex-1 sm:flex-none" onClick={() => retry.mutate(c)}>Retry</button>

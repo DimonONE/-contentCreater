@@ -34,6 +34,9 @@ const dayKey = (d: Date) => toLocalInput(d).slice(0, 10);
 function PublicationSheet({ pub, onClose }: { pub: any | null; onClose: () => void }) {
   const qc = useQueryClient();
   const [when, setWhen] = useState('');
+  const [title, setTitle] = useState<string>(pub?.title ?? '');
+  const [description, setDescription] = useState<string>(pub?.description ?? '');
+  const [hashtags, setHashtags] = useState<string>((pub?.hashtags ?? []).join(' '));
   const done = () => {
     qc.invalidateQueries();
     onClose();
@@ -41,11 +44,21 @@ function PublicationSheet({ pub, onClose }: { pub: any | null; onClose: () => vo
   const move = useMutation({ mutationFn: (scheduledAt: string) => api.patch(`/publications/${pub.id}`, { scheduledAt }), onSuccess: done });
   const publishNow = useMutation({ mutationFn: () => api.post(`/publications/${pub.id}/publish-now`), onSuccess: done });
   const cancel = useMutation({ mutationFn: () => api.patch(`/publications/${pub.id}`, { status: 'CANCELLED' }), onSuccess: done });
+  const saveTexts = useMutation({
+    mutationFn: () =>
+      api.patch(`/publications/${pub.id}`, {
+        title,
+        description,
+        hashtags: hashtags.split(/[\s,]+/).filter(Boolean).map((h) => (h.startsWith('#') ? h : `#${h}`)),
+      }),
+    onSuccess: done,
+  });
 
   if (!pub) return null;
   const editable = EDITABLE.includes(pub.status);
   const value = when || (pub.scheduledAt ? toLocalInput(new Date(pub.scheduledAt)) : '');
-  const error = (move.error ?? publishNow.error ?? cancel.error) as Error | null;
+  const error = (move.error ?? publishNow.error ?? cancel.error ?? saveTexts.error) as Error | null;
+  const textsChanged = title !== (pub.title ?? '') || description !== (pub.description ?? '') || hashtags !== (pub.hashtags ?? []).join(' ');
 
   return (
     <Sheet open title={pub.title || 'Публикация'} onClose={onClose}>
@@ -67,6 +80,15 @@ function PublicationSheet({ pub, onClose }: { pub: any | null; onClose: () => vo
               Перенести
             </button>
           </div>
+          <details className="rounded border border-slate-200 p-3" open={!pub.title}>
+            <summary className="cursor-pointer text-sm font-medium">Заголовок, описание, хэштеги</summary>
+            <div className="mt-3 flex flex-col gap-2">
+              <input className="input" maxLength={100} placeholder="Заголовок" value={title} onChange={(e) => setTitle(e.target.value)} />
+              <textarea className="input min-h-[96px] py-2" placeholder="Описание (для CC — атрибуция автора)" value={description} onChange={(e) => setDescription(e.target.value)} />
+              <input className="input" placeholder="#хэштеги через пробел" value={hashtags} onChange={(e) => setHashtags(e.target.value)} />
+              <button className="btn btn-dark" disabled={!textsChanged || saveTexts.isPending} onClick={() => saveTexts.mutate()}>Сохранить тексты</button>
+            </div>
+          </details>
           <button className="btn btn-ghost w-full text-red-600" disabled={cancel.isPending} onClick={() => cancel.mutate()}>
             Отменить публикацию
           </button>

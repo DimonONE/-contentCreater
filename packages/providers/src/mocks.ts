@@ -9,6 +9,7 @@ import {
   Language,
   Platform,
   type CandidateVideo,
+  type ChannelInput,
   type ClipMoment,
   type TranscriptResult,
 } from '@content-move/shared';
@@ -26,6 +27,7 @@ import type {
   MomentRequest,
   Publisher,
   PublishInput,
+  ResolvedChannel,
   SttProvider,
 } from './types.js';
 
@@ -82,22 +84,25 @@ export class MockDiscoveryProvider implements DiscoveryProvider {
   readonly name = 'mock';
 
   async search(rule: DiscoveryRuleInput, ctx: DiscoveryContext): Promise<CandidateVideo[]> {
-    // Имитируем расход квоты (search.list = 100).
-    await ctx.spendQuota(100);
+    // Имитируем расход квоты: search.list = 100, белый список — 1 за канал.
+    await ctx.spendQuota(rule.channelIds ? Math.max(1, rule.channelIds.length) : 100);
     const platform = rule.platform === 'TIKTOK' ? Platform.TIKTOK : Platform.YOUTUBE;
-    const count = 5;
     const now = Date.now();
-    return Array.from({ length: count }, (_, i) => {
-      const seed = hashString(`${rule.keywords.join()}-${i}`);
+    // Белый список: по 2 видео с каждого канала; иначе — 5 «вирусных» по ключевым словам.
+    const slots = rule.channelIds
+      ? rule.channelIds.flatMap((ch) => [0, 1].map((i) => ({ ch, i, key: `${ch}-${i}` })))
+      : Array.from({ length: 5 }, (_, i) => ({ ch: null as string | null, i, key: `${rule.keywords.join()}-${i}` }));
+    return slots.map(({ ch, i, key }) => {
+      const seed = hashString(key);
       const views = rule.minViews + (seed % 500_000_000);
       const ageDays = 1 + (seed % rule.maxAgeDays);
       return {
         platform,
         externalId: `mock-${platform}-${seed}`,
         url: `https://example.com/${platform.toLowerCase()}/${seed}`,
-        title: `Вирусное видео ${i + 1}: ${rule.keywords[0] ?? 'clip'}`,
-        channelName: `Channel ${seed % 100}`,
-        channelId: `ch-${seed % 100}`,
+        title: ch ? `Новое видео ${i + 1} от ${ch}` : `Вирусное видео ${i + 1}: ${rule.keywords[0] ?? 'clip'}`,
+        channelName: ch ?? `Channel ${seed % 100}`,
+        channelId: ch ?? `ch-${seed % 100}`,
         views,
         likes: Math.round(views * 0.03),
         comments: Math.round(views * 0.002),
@@ -108,6 +113,11 @@ export class MockDiscoveryProvider implements DiscoveryProvider {
         thumbnailUrl: `https://example.com/thumb/${seed}.jpg`,
       } satisfies CandidateVideo;
     });
+  }
+
+  async resolveChannel(input: ChannelInput): Promise<ResolvedChannel | null> {
+    // Детерминированно: @handle → тот же идентификатор, без внешних запросов.
+    return { channelId: input.value, channelName: input.kind === 'handle' ? `@${input.value}` : input.value };
   }
 
   async resolveUrl(url: string): Promise<CandidateVideo | null> {

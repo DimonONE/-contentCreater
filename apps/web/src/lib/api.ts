@@ -29,4 +29,11 @@ export const api = {
   patch: <T>(path: string, body?: unknown) => req<T>(path, { method: 'PATCH', body: body ? JSON.stringify(body) : undefined }),
   put: <T>(path: string, body?: unknown) => req<T>(path, { method: 'PUT', body: body ? JSON.stringify(body) : undefined }),
   del: <T>(path: string) => req<T>(path, { method: 'DELETE' }),
+  /** Загрузка файла сырым телом; имя — в query (?filename=). */
+  upload: <T>(path: string, file: File) =>
+    req<T>(`${path}${path.includes('?') ? '&' : '?'}filename=${encodeURIComponent(file.name)}`, {
+      method: 'PUT',
+      body: file,
+      headers: { 'Content-Type': 'application/octet-stream' },
+    }),
 };

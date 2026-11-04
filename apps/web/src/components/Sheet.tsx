@@ -4,7 +4,7 @@ import { useEffect, type ReactNode } from 'react';
  * Лист действий: снизу экрана на телефоне, модальное окно по центру на десктопе.
  * Заменяет window.prompt/confirm (ТЗ 10.1).
  */
-export function Sheet({ open, title, onClose, children }: { open: boolean; title?: ReactNode; onClose: () => void; children: ReactNode }) {
+export function Sheet({ open, title, onClose, children, wide }: { open: boolean; title?: ReactNode; onClose: () => void; children: ReactNode; wide?: boolean }) {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -17,7 +17,7 @@ export function Sheet({ open, title, onClose, children }: { open: boolean; title
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true">
       <div className="absolute inset-0 bg-slate-900/40" onClick={onClose} />
       <div
-        className="relative max-h-[85vh] w-full overflow-y-auto rounded-t-2xl bg-white p-4 shadow-xl sm:max-w-md sm:rounded-2xl"
+        className={`relative max-h-[90vh] w-full overflow-y-auto rounded-t-2xl bg-white p-4 shadow-xl sm:rounded-2xl ${wide ? 'sm:max-w-2xl' : 'sm:max-w-md'}`}
         style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 1rem)' }}
       >
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 sm:hidden" aria-hidden />

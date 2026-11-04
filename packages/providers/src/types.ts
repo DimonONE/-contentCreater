@@ -5,6 +5,7 @@
  */
 import type {
   CandidateVideo,
+  ChannelInput,
   ClipMoment,
   Language,
   Privacy,
@@ -24,6 +25,13 @@ export interface DiscoveryRuleInput {
   minDurationS: number;
   maxDurationS: number;
   licenseFilter: string;
+  /** Только эти каналы (белый список). Для TikTok — usernames. */
+  channelIds?: string[];
+}
+
+export interface ResolvedChannel {
+  channelId: string;
+  channelName: string;
 }
 
 /** Поиск кандидатов. YouTube считает расход квоты через переданный хук. */
@@ -32,6 +40,8 @@ export interface DiscoveryProvider {
   search(rule: DiscoveryRuleInput, ctx: DiscoveryContext): Promise<CandidateVideo[]>;
   /** Разбор одиночной ссылки (ручное добавление). */
   resolveUrl(url: string): Promise<CandidateVideo | null>;
+  /** @handle → channelId (YouTube). Если не реализовано — ввод используется как есть. */
+  resolveChannel?(input: ChannelInput): Promise<ResolvedChannel | null>;
 }
 
 export interface DiscoveryContext {

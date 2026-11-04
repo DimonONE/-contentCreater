@@ -38,7 +38,7 @@ export async function autoplanReadyVariants(now = new Date()): Promise<number> {
         continue;
       }
 
-      const meta = buildMeta(settings, variant.clip.title, variant.clip.hookText, variant.clip.source.channelName, variant.clip.source.url);
+      const meta = buildMeta(settings, variant.clip.title, variant.clip.hookText, variant.clip.source.channelName, variant.clip.source.url, variant.clip.source.rightsStatus);
 
       if (!settings.publishing.autoScheduleReadyClips) {
         await createDraft(variant.id, account.id, meta);
@@ -129,12 +129,13 @@ interface Meta {
   hashtags: string[];
 }
 
-function buildMeta(
+export function buildMeta(
   settings: Settings,
   title: string,
   _hook: string,
   sourceAuthor: string,
   sourceUrl: string,
+  rightsStatus?: string,
 ): Meta {
   const hashtags = ['#shorts', '#viral'];
   const description = settings.publishing.descriptionTemplate
@@ -142,7 +143,13 @@ function buildMeta(
     .replace('{hashtags}', hashtags.join(' '))
     .replace('{source_author}', sourceAuthor)
     .replace('{source_url}', sourceUrl);
-  return { title, description, hashtags };
+  // Creative Commons (CC BY) требует атрибуции — даже если шаблон её не содержит (ТЗ 2).
+  const needsAttribution = rightsStatus === 'CREATIVE_COMMONS' && !description.includes(sourceUrl);
+  return {
+    title,
+    description: needsAttribution ? `${description}\n\nАвтор: ${sourceAuthor} — ${sourceUrl} (CC BY)` : description,
+    hashtags,
+  };
 }
 
 /** Приватность: до аудита аккаунта — принудительно private (ТЗ 2, 10.2). */

@@ -1,17 +1,9 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../lib/api.js';
-
-/** URL файла из хранилища (presigned S3 или локальный mock-путь API). */
-function useMediaUrl(key?: string | null) {
-  const { data } = useQuery({
-    queryKey: ['media', key],
-    queryFn: () => api.get<{ url: string }>(`/media?key=${encodeURIComponent(key!)}`),
-    enabled: Boolean(key),
-    staleTime: 10 * 60 * 1000, // presigned живёт 15 мин
-  });
-  return data?.url;
-}
+import { useMediaUrl } from '../lib/media.js';
+import { Sheet } from '../components/Sheet.js';
+import { ClipEditor } from '../components/ClipEditor.js';
 
 // Плеер 9:16 не выше 60% экрана — на телефоне видно и ролик, и кнопки (ТЗ 10.1).
 const PREVIEW_MAX_W = 'calc(60vh * 9 / 16)';
@@ -40,7 +32,7 @@ function ClipPreview({ variant }: { variant?: any }) {
   );
 }
 
-function ClipCard({ c, onRerender, onSchedule }: { c: any; onRerender: () => void; onSchedule: (variantId: string) => void }) {
+function ClipCard({ c, onEdit, onSchedule }: { c: any; onEdit: () => void; onSchedule: (variantId: string) => void }) {
   const ready = (c.variants ?? []).filter((v: any) => v.status === 'READY' && v.finalKey);
   const [lang, setLang] = useState<string | undefined>(ready[0]?.lang);
   const current = ready.find((v: any) => v.lang === lang) ?? ready[0];
@@ -65,7 +57,7 @@ function ClipCard({ c, onRerender, onSchedule }: { c: any; onRerender: () => voi
         ))}
       </div>
       <div className="flex flex-wrap gap-1">
-        <button className="btn-sm btn-dark" onClick={onRerender}>Перерендер</button>
+        <button className="btn-sm btn-dark" onClick={onEdit}>Изменить</button>
         {current && (
           <a className="btn-sm btn-ghost" href={`/api/v1/media/file?key=${encodeURIComponent(current.finalKey)}`} download>
             Скачать {current.lang}
@@ -84,7 +76,7 @@ function ClipCard({ c, onRerender, onSchedule }: { c: any; onRerender: () => voi
 export default function Clips() {
   const qc = useQueryClient();
   const { data } = useQuery({ queryKey: ['clips', 'ready'], queryFn: () => api.get<any[]>('/clips?status=READY') });
-  const rerender = useMutation({ mutationFn: (id: string) => api.post(`/clips/${id}/rerender`), onSuccess: () => qc.invalidateQueries() });
+  const [editId, setEditId] = useState<string | null>(null);
   const schedule = useMutation({
     mutationFn: (variantId: string) => api.post('/publications', { clipVariantId: variantId, slot: 'next' }),
     onSuccess: () => qc.invalidateQueries(),
@@ -95,10 +87,16 @@ export default function Clips() {
       <h1 className="page-title">Клипы</h1>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {(data ?? []).map((c) => (
-          <ClipCard key={c.id} c={c} onRerender={() => rerender.mutate(c.id)} onSchedule={(id) => schedule.mutate(id)} />
+          <ClipCard key={c.id} c={c} onEdit={() => setEditId(c.id)} onSchedule={(id) => schedule.mutate(id)} />
         ))}
         {(!data || data.length === 0) && <div className="text-slate-400">Готовых клипов пока нет</div>}
       </div>
+      <Sheet open={Boolean(editId)} title="Изменить клип" onClose={() => setEditId(null)} wide>
+        {(() => {
+          const c = (data ?? []).find((x) => x.id === editId);
+          return c ? <ClipEditor key={c.id} clip={c} source={c.source ?? {}} mode="edit" onDone={() => setEditId(null)} /> : null;
+        })()}
+      </Sheet>
     </div>
   );
 }

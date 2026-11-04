@@ -12,6 +12,9 @@ const CONTENT_TYPES: Record<string, string> = {
   '.png': 'image/png',
   '.wav': 'audio/wav',
   '.ass': 'text/plain; charset=utf-8',
+  '.pdf': 'application/pdf',
+  '.webp': 'image/webp',
+  '.txt': 'text/plain; charset=utf-8',
 };
 
 @Controller('media')

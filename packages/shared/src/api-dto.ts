@@ -3,6 +3,7 @@
  */
 import { z } from 'zod';
 import {
+  ChannelScope,
   CropMode,
   Language,
   LicenseFilter,
@@ -28,6 +29,7 @@ export const createDiscoveryRuleDto = z.object({
   minDurationS: z.number().int().positive().default(60),
   maxDurationS: z.number().int().positive().default(3600),
   licenseFilter: z.nativeEnum(LicenseFilter).default(LicenseFilter.ANY),
+  channelScope: z.nativeEnum(ChannelScope).default(ChannelScope.ANY),
   cron: z.string().default('0 */6 * * *'),
   autoApprove: z.boolean().default(false),
   enabled: z.boolean().default(true),
@@ -60,6 +62,27 @@ export const bulkSourceDto = z.object({
   rightsNote: z.string().optional(),
 });
 export type BulkSourceDto = z.infer<typeof bulkSourceDto>;
+
+/** Права, которые можно выдать каналу из белого списка (UNKNOWN/REJECTED — нет смысла). */
+export const GRANTABLE_RIGHTS = [
+  RightsStatus.AUTHOR_PERMISSION,
+  RightsStatus.LICENSED,
+  RightsStatus.OWN,
+] as const;
+
+export const createAllowedChannelDto = z.object({
+  platform: z.nativeEnum(Platform),
+  /** Ссылка на канал, @handle или ID */
+  channel: z.string().min(1),
+  rightsStatus: z.enum(GRANTABLE_RIGHTS).default(RightsStatus.AUTHOR_PERMISSION),
+  note: z.string().max(1000).optional(),
+});
+export type CreateAllowedChannelDto = z.infer<typeof createAllowedChannelDto>;
+
+export const patchAllowedChannelDto = z.object({
+  rightsStatus: z.enum(GRANTABLE_RIGHTS).optional(),
+  note: z.string().max(1000).optional(),
+});
 
 export const patchClipDto = z.object({
   status: z.enum(['APPROVED', 'DISCARDED']).optional(),

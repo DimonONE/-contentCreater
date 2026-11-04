@@ -1,11 +1,11 @@
-import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import { prisma, transition } from '@content-move/db';
 import { publishEvent } from '@content-move/queue';
 import {
   bulkSourceDto,
   createSourceDto,
   EntityType,
-  JobStatus,
+  findAllowedChannel,
   JobType,
   patchSourceDto,
   Platform,
@@ -18,6 +18,8 @@ import {
 import { getDiscoveryProvider } from '@content-move/providers';
 import { enqueueJob } from '../common/enqueue.js';
 import { parseOrThrow } from '../common/zod.pipe.js';
+import { startDownloadIfReady } from '../common/sources.js';
+import { saveProof } from '../common/upload.js';
 
 @Controller('sources')
 export class SourcesController {
@@ -65,6 +67,11 @@ export class SourcesController {
       { views: 1, viewsPerDay: 1, engagement: 1, hasSpeech: 1 },
     );
 
+    // Канал из белого списка → права сразу (если оператор не указал свои).
+    const allowed = findAllowedChannel(await prisma.allowedChannel.findMany({ where: { platform: candidate.platform } }), candidate);
+    const rightsStatus = dto.rightsStatus ?? allowed?.rightsStatus ?? (candidate.isCreativeCommons ? RightsStatus.CREATIVE_COMMONS : RightsStatus.UNKNOWN);
+    const rightsNote = dto.rightsNote ?? (allowed ? `Канал в белом списке${allowed.note ? `: ${allowed.note}` : ''}` : undefined);
+
     return prisma.sourceVideo.upsert({
       where: { platform_externalId: { platform: candidate.platform, externalId: candidate.externalId } },
       create: {
@@ -81,8 +88,8 @@ export class SourcesController {
         publishedAt: new Date(candidate.publishedAt),
         score,
         hasSpeech: candidate.hasSpeech,
-        rightsStatus: dto.rightsStatus ?? RightsStatus.UNKNOWN,
-        rightsNote: dto.rightsNote,
+        rightsStatus,
+        rightsNote,
         status: SourceStatus.DISCOVERED,
       },
       update: {},
@@ -121,10 +128,10 @@ export class SourcesController {
       if (fresh!.status !== SourceStatus.APPROVED) {
         await transition(EntityType.SOURCE, id, fresh!.status, SourceStatus.APPROVED, { publisher: publishEvent });
       }
-      await this.startDownloadIfReady(id);
+      await startDownloadIfReady(id);
     } else if (dto.rightsStatus) {
       // Права проставили у уже одобренного источника — запускаем загрузку.
-      await this.startDownloadIfReady(id);
+      await startDownloadIfReady(id);
     } else if (dto.status === 'REJECTED') {
       await transition(EntityType.SOURCE, id, src.status, SourceStatus.REJECTED, { publisher: publishEvent });
     }
@@ -146,24 +153,23 @@ export class SourcesController {
         if (s.status === SourceStatus.DISCOVERED || s.status === SourceStatus.REJECTED) {
           await transition(EntityType.SOURCE, s.id, s.status, SourceStatus.APPROVED, { publisher: publishEvent }).catch(() => undefined);
         }
-        await this.startDownloadIfReady(s.id);
+        await startDownloadIfReady(s.id);
       }
     } else if (dto.rightsStatus) {
-      for (const id of dto.ids) await this.startDownloadIfReady(id);
+      for (const id of dto.ids) await startDownloadIfReady(id);
     } else if (dto.status === 'REJECTED') {
       await prisma.sourceVideo.updateMany({ where: { id: { in: dto.ids } }, data: { status: SourceStatus.REJECTED } });
     }
     return { ok: true, count: dto.ids.length };
   }
 
-  /** Ставит загрузку, если источник одобрен, права подтверждены и загрузка ещё не стоит в очереди. */
-  private async startDownloadIfReady(id: string): Promise<void> {
+  /** Файл-доказательство прав источника. Тело — application/octet-stream. */
+  @Put(':id/rights-proof')
+  async rightsProof(@Param('id') id: string, @Query('filename') filename: string | undefined, @Body() body: unknown) {
     const src = await prisma.sourceVideo.findUnique({ where: { id } });
-    if (!src || src.status !== SourceStatus.APPROVED || !rightsConfirmed(src.rightsStatus)) return;
-    const pending = await prisma.job.findFirst({
-      where: { entityId: id, type: JobType.DOWNLOAD, status: { in: [JobStatus.QUEUED, JobStatus.RUNNING] } },
-    });
-    if (!pending) await enqueueJob(Queue.SOURCE_DOWNLOAD, JobType.DOWNLOAD, 'source', id);
+    if (!src) throw new NotFoundException();
+    const rightsProofKey = await saveProof(`rights/${id}`, filename, body);
+    return prisma.sourceVideo.update({ where: { id }, data: { rightsProofKey } });
   }
 
   @Post(':id/retry')

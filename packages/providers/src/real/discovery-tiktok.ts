@@ -19,11 +19,12 @@ export class ApifyTiktokDiscoveryProvider implements DiscoveryProvider {
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          searchQueries: rule.keywords,
-          resultsPerPage: 50,
-          region: rule.region,
-        }),
+        // Белый список — профили авторов, иначе поиск по ключевым словам.
+        body: JSON.stringify(
+          rule.channelIds
+            ? { profiles: rule.channelIds, resultsPerPage: 30 }
+            : { searchQueries: rule.keywords, resultsPerPage: 50, region: rule.region },
+        ),
       },
     );
     if (!res.ok) throw new Error(`apify ${res.status}: ${await res.text()}`);

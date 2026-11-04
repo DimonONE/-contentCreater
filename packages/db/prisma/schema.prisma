@@ -145,6 +145,8 @@ model DiscoveryRule {
   minDurationS  Int      @default(60) @map("min_duration_s")
   maxDurationS  Int      @default(3600) @map("max_duration_s")
   licenseFilter String   @default("any") @map("license_filter")
+  // any — поиск по ключевым словам; allowed — только свежие видео каналов из белого списка
+  channelScope  String   @default("any") @map("channel_scope")
   cron          String   @default("0 */6 * * *")
   autoApprove   Boolean  @default(false) @map("auto_approve")
   enabled       Boolean  @default(true)
@@ -154,6 +156,23 @@ model DiscoveryRule {
   sources SourceVideo[]
 
   @@map("discovery_rules")
+}
+
+/// Белый список каналов: авторы, разрешившие нарезку (программы клиппинга,
+/// договорённости, свой контент). Источники с этих каналов получают права автоматически.
+model AllowedChannel {
+  id           String       @id @default(uuid())
+  platform     Platform
+  /// YouTube — channelId (UC…), TikTok — username без @ в нижнем регистре
+  channelId    String       @map("channel_id")
+  channelName  String       @map("channel_name")
+  rightsStatus RightsStatus @default(AUTHOR_PERMISSION) @map("rights_status")
+  note         String?
+  proofKey     String?      @map("proof_key")
+  createdAt    DateTime     @default(now()) @map("created_at")
+
+  @@unique([platform, channelId])
+  @@map("allowed_channels")
 }
 
 model SourceVideo {

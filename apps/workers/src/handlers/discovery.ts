@@ -10,7 +10,9 @@ import {
   type WorkerContext,
 } from '@content-move/queue';
 import {
+  ChannelScope,
   ErrorCode,
+  findAllowedChannel,
   JobType,
   Platform,
   Queue,
@@ -34,6 +36,17 @@ export async function handleDiscovery(ctx: WorkerContext): Promise<void> {
 
   const settings = await loadSettings();
   await ctx.progress('search', 10);
+
+  // Белый список: источники с этих каналов получают права автоматически;
+  // при охвате «allowed» ищем только по ним.
+  const allowed = await prisma.allowedChannel.findMany({ where: { platform: rule.platform } });
+  const scoped = rule.channelScope === ChannelScope.ALLOWED;
+  if (scoped && allowed.length === 0) {
+    logger.warn({ ruleId: rule.id }, 'правило «только разрешённые каналы», но белый список пуст — пропуск');
+    await prisma.discoveryRule.update({ where: { id: rule.id }, data: { lastRunAt: new Date() } });
+    await ctx.progress('done', 100, 'белый список каналов пуст');
+    return;
+  }
 
   const provider = getDiscoveryProvider(rule.platform);
   const discoveryCtx = {
@@ -65,6 +78,7 @@ export async function handleDiscovery(ctx: WorkerContext): Promise<void> {
         minDurationS: rule.minDurationS,
         maxDurationS: rule.maxDurationS,
         licenseFilter: rule.licenseFilter,
+        ...(scoped ? { channelIds: allowed.map((a) => a.channelId) } : {}),
       },
       discoveryCtx,
     );
@@ -100,8 +114,18 @@ export async function handleDiscovery(ctx: WorkerContext): Promise<void> {
       settings.discovery.scoringWeights,
     );
 
-    // CC-источники получают статус прав автоматически (ТЗ 2).
-    const rights = c.isCreativeCommons ? RightsStatus.CREATIVE_COMMONS : RightsStatus.UNKNOWN;
+    // Права автоматически: канал из белого списка или Creative Commons (ТЗ 2).
+    const allowedChannel = findAllowedChannel(allowed, c);
+    const rights = allowedChannel
+      ? allowedChannel.rightsStatus
+      : c.isCreativeCommons
+        ? RightsStatus.CREATIVE_COMMONS
+        : RightsStatus.UNKNOWN;
+    const rightsNote = allowedChannel
+      ? `Канал в белом списке${allowedChannel.note ? `: ${allowedChannel.note}` : ''}`
+      : c.isCreativeCommons
+        ? `Creative Commons (CC BY), автор: ${c.channelName}. Требуется атрибуция.`
+        : undefined;
     const autoApprovable = rule.autoApprove && rights !== RightsStatus.UNKNOWN;
 
     await prisma.$transaction(async (tx) => {
@@ -126,6 +150,7 @@ export async function handleDiscovery(ctx: WorkerContext): Promise<void> {
           score,
           hasSpeech: c.hasSpeech,
           rightsStatus: rights,
+          rightsNote,
           status: autoApprovable ? SourceStatus.APPROVED : SourceStatus.DISCOVERED,
           ruleId: rule.id,
         },

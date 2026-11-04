@@ -8,6 +8,7 @@ import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify
 import fastifyCookie from '@fastify/cookie';
 import { assertTopology } from '@content-move/queue';
 import { AppModule } from './app.module.js';
+import { PROOF_MAX_BYTES } from './common/upload.js';
 
 // Prisma отдаёт BigInt (views и т.п.) — сериализуем в number для JSON-ответов.
 (BigInt.prototype as unknown as { toJSON: () => number }).toJSON = function () {
@@ -21,6 +22,14 @@ async function bootstrap(): Promise<void> {
   });
 
   await app.register(fastifyCookie as never);
+
+  // Загрузка файлов (доказательства прав) сырым телом — без multipart-зависимостей.
+  app
+    .getHttpAdapter()
+    .getInstance()
+    .addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: PROOF_MAX_BYTES }, (_req, body, done) =>
+      done(null, body),
+    );
   app.setGlobalPrefix('api/v1', { exclude: ['health', 'ready'] });
   app.enableCors({ origin: process.env.WEB_ORIGIN ?? true, credentials: true });
 

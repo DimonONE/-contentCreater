@@ -104,6 +104,13 @@ export const LicenseFilter = {
 } as const;
 export type LicenseFilter = (typeof LicenseFilter)[keyof typeof LicenseFilter];
 
+/** Охват правила поиска: все каналы или только белый список (allowed_channels). */
+export const ChannelScope = {
+  ANY: 'any',
+  ALLOWED: 'allowed',
+} as const;
+export type ChannelScope = (typeof ChannelScope)[keyof typeof ChannelScope];
+
 export const AccountStatus = {
   ACTIVE: 'ACTIVE',
   EXPIRED: 'EXPIRED',

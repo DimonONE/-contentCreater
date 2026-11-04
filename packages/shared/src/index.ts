@@ -6,3 +6,4 @@ export * from './scoring.js';
 export * from './jobs.js';
 export * from './domain.js';
 export * from './api-dto.js';
+export * from './channels.js';

@@ -3,8 +3,8 @@
  * search.list = 100, videos.list = 1 (пачками по 50). Дешёвая альтернатива —
  * videos.list?chart=mostPopular (1 единица).
  */
-import { Platform, type CandidateVideo } from '@content-move/shared';
-import type { DiscoveryContext, DiscoveryProvider, DiscoveryRuleInput } from '../types.js';
+import { Platform, type CandidateVideo, type ChannelInput } from '@content-move/shared';
+import type { DiscoveryContext, DiscoveryProvider, DiscoveryRuleInput, ResolvedChannel } from '../types.js';
 
 const API = 'https://www.googleapis.com/youtube/v3';
 
@@ -17,7 +17,10 @@ interface VideoItem {
   snippet: { title: string; channelId: string; channelTitle: string; publishedAt: string };
   statistics: { viewCount?: string; likeCount?: string; commentCount?: string };
   contentDetails: { duration: string };
+  status?: { license?: string };
 }
+
+const VIDEO_PARTS = 'snippet,statistics,contentDetails,status';
 
 function parseIso8601Duration(d: string): number {
   const m = /PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(d);
@@ -39,6 +42,8 @@ export class YoutubeDiscoveryProvider implements DiscoveryProvider {
   }
 
   async search(rule: DiscoveryRuleInput, ctx: DiscoveryContext): Promise<CandidateVideo[]> {
+    if (rule.channelIds) return this.searchChannels(rule, ctx);
+
     const publishedAfter = new Date(Date.now() - rule.maxAgeDays * 86_400_000).toISOString();
     await ctx.spendQuota(100); // search.list
     const search = await this.get<{ items: SearchItem[] }>('search', {
@@ -52,34 +57,68 @@ export class YoutubeDiscoveryProvider implements DiscoveryProvider {
       publishedAfter,
       ...(rule.licenseFilter === 'creativeCommon' ? { videoLicense: 'creativeCommon' } : {}),
     });
+    return this.details(search.items.map((i) => i.id.videoId).filter(Boolean), ctx);
+  }
 
-    const ids = search.items.map((i) => i.id.videoId).filter(Boolean);
-    if (ids.length === 0) return [];
+  /**
+   * Белый список: последние загрузки каждого канала через плейлист uploads (UU…) —
+   * 1 единица квоты на канал вместо 100 за search.list. Ключевые слова, если заданы,
+   * фильтруют по названию.
+   */
+  private async searchChannels(rule: DiscoveryRuleInput, ctx: DiscoveryContext): Promise<CandidateVideo[]> {
+    const ids: string[] = [];
+    for (const channelId of rule.channelIds ?? []) {
+      if (!channelId.startsWith('UC')) continue;
+      await ctx.spendQuota(1); // playlistItems.list
+      const uploads = await this.get<{ items: { contentDetails: { videoId: string } }[] }>('playlistItems', {
+        part: 'contentDetails',
+        playlistId: `UU${channelId.slice(2)}`,
+        maxResults: '50',
+      }).catch(() => ({ items: [] }));
+      ids.push(...uploads.items.map((i) => i.contentDetails.videoId));
+    }
+    const words = rule.keywords.map((k) => k.toLowerCase()).filter(Boolean);
+    const all = await this.details(ids, ctx);
+    return words.length ? all.filter((c) => words.some((w) => c.title.toLowerCase().includes(w))) : all;
+  }
 
-    await ctx.spendQuota(1); // videos.list пачкой (1 единица)
-    const details = await this.get<{ items: VideoItem[] }>('videos', {
-      part: 'snippet,statistics,contentDetails',
-      id: ids.join(','),
+  /** videos.list пачками по 50 (1 единица за пачку). */
+  private async details(ids: string[], ctx: DiscoveryContext): Promise<CandidateVideo[]> {
+    const out: CandidateVideo[] = [];
+    for (let i = 0; i < ids.length; i += 50) {
+      await ctx.spendQuota(1);
+      const res = await this.get<{ items: VideoItem[] }>('videos', { part: VIDEO_PARTS, id: ids.slice(i, i + 50).join(',') });
+      out.push(...res.items.map((v) => this.toCandidate(v, `https://youtube.com/watch?v=${v.id}`)));
+    }
+    return out;
+  }
+
+  private toCandidate(v: VideoItem, url: string): CandidateVideo {
+    return {
+      platform: Platform.YOUTUBE,
+      externalId: v.id,
+      url,
+      title: v.snippet.title,
+      channelName: v.snippet.channelTitle,
+      channelId: v.snippet.channelId,
+      views: Number(v.statistics.viewCount ?? 0),
+      likes: Number(v.statistics.likeCount ?? 0),
+      comments: Number(v.statistics.commentCount ?? 0),
+      durationS: parseIso8601Duration(v.contentDetails.duration),
+      publishedAt: v.snippet.publishedAt,
+      // Лицензия из самого видео, а не из фильтра поиска.
+      isCreativeCommons: v.status?.license === 'creativeCommon',
+      hasSpeech: true,
+    };
+  }
+
+  async resolveChannel(input: ChannelInput): Promise<ResolvedChannel | null> {
+    const res = await this.get<{ items?: { id: string; snippet: { title: string } }[] }>('channels', {
+      part: 'snippet',
+      ...(input.kind === 'id' ? { id: input.value } : { forHandle: `@${input.value}` }),
     });
-
-    return details.items.map((v) => {
-      const durationS = parseIso8601Duration(v.contentDetails.duration);
-      return {
-        platform: Platform.YOUTUBE,
-        externalId: v.id,
-        url: `https://youtube.com/watch?v=${v.id}`,
-        title: v.snippet.title,
-        channelName: v.snippet.channelTitle,
-        channelId: v.snippet.channelId,
-        views: Number(v.statistics.viewCount ?? 0),
-        likes: Number(v.statistics.likeCount ?? 0),
-        comments: Number(v.statistics.commentCount ?? 0),
-        durationS,
-        publishedAt: v.snippet.publishedAt,
-        isCreativeCommons: rule.licenseFilter === 'creativeCommon',
-        hasSpeech: true,
-      } satisfies CandidateVideo;
-    });
+    const ch = res.items?.[0];
+    return ch ? { channelId: ch.id, channelName: ch.snippet.title } : null;
   }
 
   async resolveUrl(url: string): Promise<CandidateVideo | null> {
@@ -106,27 +145,8 @@ export class YoutubeDiscoveryProvider implements DiscoveryProvider {
       }
       return null;
     }
-    const id = m[1]!;
-    const details = await this.get<{ items: VideoItem[] }>('videos', {
-      part: 'snippet,statistics,contentDetails',
-      id,
-    });
+    const details = await this.get<{ items: VideoItem[] }>('videos', { part: VIDEO_PARTS, id: m[1]! });
     const v = details.items[0];
-    if (!v) return null;
-    return {
-      platform: Platform.YOUTUBE,
-      externalId: v.id,
-      url,
-      title: v.snippet.title,
-      channelName: v.snippet.channelTitle,
-      channelId: v.snippet.channelId,
-      views: Number(v.statistics.viewCount ?? 0),
-      likes: Number(v.statistics.likeCount ?? 0),
-      comments: Number(v.statistics.commentCount ?? 0),
-      durationS: parseIso8601Duration(v.contentDetails.duration),
-      publishedAt: v.snippet.publishedAt,
-      isCreativeCommons: false,
-      hasSpeech: true,
-    };
+    return v ? this.toCandidate(v, url) : null;
   }
 }

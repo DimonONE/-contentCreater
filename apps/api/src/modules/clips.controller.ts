@@ -1,4 +1,4 @@
-import { Body, Controller, Get, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Get, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
 import { prisma, transition } from '@content-move/db';
 import { publishEvent } from '@content-move/queue';
 import {
@@ -12,13 +12,30 @@ import {
 import { enqueueJob } from '../common/enqueue.js';
 import { parseOrThrow } from '../common/zod.pipe.js';
 
+const BUSY: ClipStatus[] = [ClipStatus.CUTTING, ClipStatus.DUBBING, ClipStatus.RENDERING];
+// Шортсы — до 60 с (YouTube Shorts); короче 1 с смысла нет.
+const MIN_CLIP_MS = 1_000;
+const MAX_CLIP_MS = 60_000;
+
+function validateBounds(startMs: number, endMs: number, sourceDurationS: number | null): void {
+  if (endMs - startMs < MIN_CLIP_MS) throw new BadRequestException('Конец клипа должен быть хотя бы на 1 с позже начала');
+  if (endMs - startMs > MAX_CLIP_MS) throw new BadRequestException('Клип длиннее 60 с — это уже не шортс');
+  if (sourceDurationS && endMs > sourceDurationS * 1000 + 500) {
+    throw new BadRequestException('Конец клипа за пределами исходного видео');
+  }
+}
+
 @Controller('clips')
 export class ClipsController {
   @Get()
   list(@Query('status') status?: string, @Query('sourceId') sourceId?: string) {
     return prisma.clip.findMany({
       where: { status: status as ClipStatus | undefined, sourceVideoId: sourceId || undefined },
-      include: { variants: true },
+      include: {
+        variants: true,
+        // Для редактора границ: исходник для просмотра фрагмента.
+        source: { select: { id: true, title: true, originalKey: true, durationS: true } },
+      },
       orderBy: { aiScore: 'desc' },
     });
   }
@@ -26,6 +43,9 @@ export class ClipsController {
   @Post('manual')
   async createManual(@Body() body: unknown) {
     const dto = parseOrThrow(createManualClipDto, body);
+    const source = await prisma.sourceVideo.findUnique({ where: { id: dto.sourceVideoId } });
+    if (!source) throw new NotFoundException('Источник не найден');
+    validateBounds(dto.startMs, dto.endMs, source.durationS);
     return prisma.clip.create({
       data: {
         sourceVideoId: dto.sourceVideoId,
@@ -49,8 +69,16 @@ export class ClipsController {
   @Patch(':id')
   async patch(@Param('id') id: string, @Body() body: unknown) {
     const dto = parseOrThrow(patchClipDto, body);
-    const clip = await prisma.clip.findUnique({ where: { id } });
+    const clip = await prisma.clip.findUnique({ where: { id }, include: { source: true } });
     if (!clip) throw new NotFoundException();
+
+    const boundsChanged = dto.startMs !== undefined || dto.endMs !== undefined || dto.cropMode !== undefined;
+    if (boundsChanged) {
+      // Пока клип режется/озвучивается/рендерится, границы менять нельзя — иначе
+      // рендер соберёт смесь старых и новых границ.
+      if (BUSY.includes(clip.status)) throw new ConflictException('Клип сейчас обрабатывается — дождитесь окончания');
+      validateBounds(dto.startMs ?? clip.startMs, dto.endMs ?? clip.endMs, clip.source.durationS);
+    }
 
     if (dto.startMs !== undefined || dto.endMs !== undefined || dto.title || dto.hookText || dto.cropMode) {
       await prisma.clip.update({
@@ -77,6 +105,13 @@ export class ClipsController {
   @Post(':id/rerender')
   async rerender(@Param('id') id: string) {
     // Перерендер: озвучка берётся из кэша, если границы не менялись (ТЗ 9).
+    const clip = await prisma.clip.findUnique({ where: { id } });
+    if (!clip) throw new NotFoundException();
+    if (BUSY.includes(clip.status)) throw new ConflictException('Клип уже обрабатывается');
+    // Перерендер — для уже одобренных клипов; предложенный сначала одобряют (ручной шлюз ТЗ 5).
+    if (clip.status === ClipStatus.PROPOSED || clip.status === ClipStatus.DISCARDED) {
+      throw new BadRequestException('Сначала одобрите клип');
+    }
     await prisma.clip.update({ where: { id }, data: { status: ClipStatus.APPROVED } });
     await enqueueJob(Queue.CLIP_CUT, JobType.CUT, 'clip', id);
     return { ok: true };
