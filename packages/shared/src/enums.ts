@@ -88,6 +88,8 @@ export type PublicationStatus = (typeof PublicationStatus)[keyof typeof Publicat
 export const DubMode = {
   DUBBING: 'dubbing',
   VOICEOVER: 'voiceover',
+  /** Без озвучки: у всех языковых версий исходная дорожка (голоса оригинала). */
+  ORIGINAL: 'original',
 } as const;
 export type DubMode = (typeof DubMode)[keyof typeof DubMode];
 

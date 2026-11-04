@@ -152,20 +152,25 @@ export interface MusicParams {
 
 const LOUDNORM = 'loudnorm=I=-14:TP=-1.5:LRA=11';
 const AFMT = 'aformat=sample_rates=48000:channel_layouts=stereo';
+// Выравнивание дорожек перед сведением — общая точка отсчёта для громкости музыки.
+const STEM_NORM = 'loudnorm=I=-16:TP=-2:LRA=11';
 
 /**
  * Аудиограф для рендера с музыкой (входы: 1 — дорожка клипа, 2 — музыка, зациклена).
+ * Обе дорожки сначала приводятся к одной громкости (−16 LUFS), иначе «тише на N dB»
+ * считается от громкости самого трека: громкая музыка перекрывает тихий исходник.
  *  - replace: только музыка;
- *  - duck: музыка приглушается на речи (sidechaincompress по дорожке клипа) и смешивается.
- * Затухание музыки в конце клипа, затем loudnorm (−14 LUFS, как у площадок).
+ *  - duck: музыка на volumeDb ниже звука клипа и дополнительно приглушается на речи
+ *    (sidechaincompress по дорожке клипа).
+ * Затухание музыки в конце, затем loudnorm всего микса (−14 LUFS, как у площадок).
  */
 export function musicAudioGraph(m: MusicParams, durationS: number): string {
   const fadeStart = Math.max(0, durationS - m.fadeOutS).toFixed(2);
-  const music = `[2:a]${AFMT},volume=${m.volumeDb}dB,afade=t=out:st=${fadeStart}:d=${m.fadeOutS}`;
+  const music = `[2:a]${AFMT},${STEM_NORM},volume=${m.volumeDb}dB,afade=t=out:st=${fadeStart}:d=${m.fadeOutS}`;
   if (m.mix === 'replace') return `${music},${LOUDNORM}[aout]`;
   return [
     `${music}[m]`,
-    `[1:a]${AFMT},asplit=2[voice][sc]`,
+    `[1:a]${AFMT},${STEM_NORM},asplit=2[voice][sc]`,
     `[m][sc]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=400[md]`,
     `[voice][md]amix=inputs=2:duration=longest:normalize=0,${LOUDNORM}[aout]`,
   ].join(';');

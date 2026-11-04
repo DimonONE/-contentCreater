@@ -62,8 +62,9 @@ export async function handleDub(ctx: WorkerContext): Promise<void> {
     publisher,
   });
 
-  // Язык варианта совпадает с оригиналом — озвучка не нужна (ТЗ 6.5).
-  if (variant.lang === origLang) {
+  // Язык варианта совпадает с оригиналом или режим «оригинал» — озвучка не нужна (ТЗ 6.5):
+  // исходная дорожка + субтитры из транскрипта.
+  if (variant.lang === origLang || variant.dubMode === DubMode.ORIGINAL) {
     await ctx.progress('subtitles-only', 40);
     const subsKey = await buildSubtitlesFromTranscript(variant);
     await prisma.clipVariant.update({

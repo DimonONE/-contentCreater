@@ -64,7 +64,7 @@ export const musicSettingsSchema = z.object({
   enabled: z.boolean().default(false),
   defaultMood: z.nativeEnum(MusicMood).default(MusicMood.EPIC),
   // Громкость музыки под звуком клипа (dB) и в режиме «только музыка».
-  duckVolumeDb: z.number().min(-40).max(0).default(-16),
+  duckVolumeDb: z.number().min(-40).max(0).default(-12),
   replaceVolumeDb: z.number().min(-20).max(0).default(-3),
   fadeOutS: z.number().min(0).max(10).default(2),
 });
