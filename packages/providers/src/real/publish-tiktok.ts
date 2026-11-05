@@ -63,8 +63,17 @@ export class TiktokPublisher implements Publisher {
   }
 
   async publish(input: PublishInput): Promise<PublishResult> {
+    // Без явного выбора пользователя на экране публикации в TikTok не отправляем (правила Direct Post).
+    const t = input.tiktok;
+    if (!t) {
+      throw WorkerError.fatal(ErrorCode.UPLOAD_FAILED, 'Публикация в TikTok не подтверждена — откройте её и нажмите «Настроить и опубликовать в TikTok»');
+    }
     const bytes = await readFile(input.videoPath);
+    // Свежий creator_info: выбранная приватность должна быть всё ещё доступна.
     const creator = await this.getCreatorInfo(input.accessToken);
+    if (!creator.privacyLevels.includes(t.privacyLevel)) {
+      throw WorkerError.fatal(ErrorCode.UPLOAD_FAILED, `Выбранная видимость «${t.privacyLevel}» сейчас недоступна для аккаунта — выберите заново`);
+    }
     const chunks = planChunks(bytes.length);
 
     // Шаг 1: init Direct Post с source=FILE_UPLOAD (верификация домена не нужна).
@@ -74,11 +83,12 @@ export class TiktokPublisher implements Publisher {
       body: JSON.stringify({
         post_info: {
           title: caption(input),
-          privacy_level: pickPrivacy(input.privacy, creator.privacyLevels),
-          disable_comment: false,
-          disable_duet: false,
-          disable_stitch: false,
-          brand_content_toggle: false,
+          privacy_level: t.privacyLevel,
+          disable_comment: !t.allowComment,
+          disable_duet: !t.allowDuet,
+          disable_stitch: !t.allowStitch,
+          brand_content_toggle: t.brandedContent,
+          brand_organic_toggle: t.brandOrganic,
           is_aigc: input.isAiGenerated,
         },
         source_info: {

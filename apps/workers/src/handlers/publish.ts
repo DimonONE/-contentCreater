@@ -17,7 +17,7 @@ import {
   WorkerError,
 } from '@content-move/shared';
 import { downloadFile, keys } from '@content-move/media';
-import { getPublisher } from '@content-move/providers';
+import { getPublisher, type PublishInput } from '@content-move/providers';
 import { enqueue, publisher } from '../runtime.js';
 
 export async function handlePublish(ctx: WorkerContext): Promise<void> {
@@ -87,6 +87,7 @@ export async function handlePublish(ctx: WorkerContext): Promise<void> {
       privacy: pub.privacy,
       isAiGenerated: true,
       publishAt: null,
+      tiktok: (pub.platformSettings as PublishInput['tiktok']) ?? null,
     });
   } catch (err) {
     await releasePublishGuard(pub.id);

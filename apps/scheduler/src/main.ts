@@ -89,6 +89,8 @@ async function dispatchPublications(): Promise<void> {
       FROM publications p
       JOIN platform_accounts a ON a.id = p.platform_account_id
       WHERE p.status = 'SCHEDULED' AND p.scheduled_at <= ${horizon}
+        -- TikTok без подтверждения пользователя (экран Direct Post) не отправляем
+        AND (a.platform <> 'TIKTOK' OR p.platform_settings IS NOT NULL)
       FOR UPDATE SKIP LOCKED
       LIMIT 50
     `);

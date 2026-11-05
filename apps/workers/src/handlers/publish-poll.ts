@@ -59,7 +59,7 @@ export async function handlePublishPoll(ctx: WorkerContext): Promise<void> {
 
   // published
   await transition(EntityType.PUBLICATION, pub.id, PublicationStatus.PROCESSING, PublicationStatus.PUBLISHED, {
-    data: { publishedAt: new Date(), externalUrl: status.url ?? pub.externalUrl },
+    data: { publishedAt: new Date(), externalUrl: status.url || pub.externalUrl, errorCode: null, errorMessage: null },
   });
   await publishEvent({
     type: EventType.PUBLICATION_PUBLISHED,

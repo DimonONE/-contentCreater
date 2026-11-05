@@ -97,7 +97,9 @@ export async function autoplanReadyVariants(now = new Date()): Promise<number> {
           clipVariantId: variant.id,
           platformAccountId: account.id,
           scheduledAt: slot,
-          status: PublicationStatus.SCHEDULED,
+          // TikTok (Direct Post): видимость и взаимодействия выбирает пользователь на экране
+          // публикации — поэтому черновик с предложенным временем, а не сразу в расписание.
+          status: platform === Platform.TIKTOK ? PublicationStatus.DRAFT : PublicationStatus.SCHEDULED,
           title: meta.title,
           description: meta.description,
           hashtags: meta.hashtags,
@@ -110,7 +112,7 @@ export async function autoplanReadyVariants(now = new Date()): Promise<number> {
         entityType: 'publication',
         entityId: pub.id,
         from: 'DRAFT',
-        to: 'SCHEDULED',
+        to: pub.status,
         at: new Date().toISOString(),
       });
     }

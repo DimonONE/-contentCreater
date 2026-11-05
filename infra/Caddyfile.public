@@ -1,0 +1,12 @@
+# Публичный HTTPS для dev-стека (docker-compose.yml, профиль https).
+# Сертификат Let's Encrypt выпускается автоматически (нужны открытые порты 80 и 443).
+# Весь трафик → nginx (web): он уже маршрутизирует /api, WebSocket, статику и /terms, /privacy.
+{$PUBLIC_DOMAIN} {
+	encode gzip
+	reverse_proxy web:80
+}
+
+# Старый адрес по IP → постоянный HTTPS-домен.
+http://{$PUBLIC_IP} {
+	redir https://{$PUBLIC_DOMAIN}{uri} permanent
+}

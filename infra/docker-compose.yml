@@ -117,7 +117,8 @@ services:
   web:
     build: { context: .., dockerfile: infra/Dockerfile.web }
     depends_on: [api]
-    ports: ["80:80"]
+    # С профилем https порт 80 занимает Caddy — тогда WEB_PORT_BIND=127.0.0.1:8080 (только локально).
+    ports: ["${WEB_PORT_BIND:-80}:80"]
 
   scheduler:
     build: { context: .., dockerfile: infra/Dockerfile.node }
@@ -197,6 +198,21 @@ services:
     command: node apps/workers/dist/main.js
     volumes: ["s3mock:/s3mock"]
 
+  # Постоянный HTTPS (Let's Encrypt) на своём домене/sslip.io. Профиль https +
+  # PUBLIC_DOMAIN, PUBLIC_IP, WEB_PORT_BIND=127.0.0.1:8080 в .env; порты 80 и 443 открыты.
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["https"]
+    depends_on: [web]
+    ports: ["80:80", "443:443"]
+    environment:
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:-}
+      PUBLIC_IP: ${PUBLIC_IP:-}
+    volumes:
+      - ./Caddyfile.public:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+    restart: unless-stopped
+
   # HTTPS-туннель ngrok (бесплатный статический домен *.ngrok-free.app) — нужен для
   # OAuth TikTok. Включается профилем: COMPOSE_PROFILES=tunnel + NGROK_AUTHTOKEN, NGROK_DOMAIN в .env.
   ngrok:
@@ -211,3 +227,4 @@ services:
 volumes:
   pgdata:
   s3mock:
+  caddydata:

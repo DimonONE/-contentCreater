@@ -331,6 +331,9 @@ model Publication {
   errorCode        String?           @map("error_code")
   errorMessage     String?           @map("error_message")
   stats            Json?
+  /// TikTok Direct Post: выбор пользователя на экране публикации (приватность,
+  /// комментарии/дуэты/стежки, раскрытие рекламы) + время согласия. Без него в TikTok не публикуем.
+  platformSettings Json?             @map("platform_settings")
   createdAt        DateTime          @default(now()) @map("created_at")
   updatedAt        DateTime          @updatedAt @map("updated_at")
 

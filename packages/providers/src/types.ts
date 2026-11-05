@@ -129,6 +129,15 @@ export interface PublishInput {
   privacy: Privacy;
   isAiGenerated: boolean;
   publishAt?: Date | null;
+  /** TikTok Direct Post: выбор пользователя на экране публикации (обязателен для TikTok) */
+  tiktok?: {
+    privacyLevel: string;
+    allowComment: boolean;
+    allowDuet: boolean;
+    allowStitch: boolean;
+    brandOrganic: boolean;
+    brandedContent: boolean;
+  } | null;
 }
 
 export interface CreatorInfo {

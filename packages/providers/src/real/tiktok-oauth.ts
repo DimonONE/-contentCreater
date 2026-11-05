@@ -15,7 +15,7 @@ const USER_URL = 'https://open.tiktokapis.com/v2/user/info/';
  * user.info.profile (username → каноническая ссылка на пост) можно через TIKTOK_SCOPES.
  */
 export const tiktokScopes = (): string[] =>
-  (process.env.TIKTOK_SCOPES || 'user.info.basic,video.upload,video.publish')
+  (process.env.TIKTOK_SCOPES || 'user.info.basic,video.publish')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
@@ -105,6 +105,53 @@ async function creatorUsername(accessToken: string): Promise<string | null> {
   }).catch(() => null);
   if (!res?.ok) return null;
   return ((await res.json().catch(() => ({}))) as { data?: { creator_username?: string } }).data?.creator_username ?? null;
+}
+
+export interface TiktokCreatorInfo {
+  nickname: string;
+  username: string | null;
+  avatarUrl: string | null;
+  privacyLevelOptions: string[];
+  commentDisabled: boolean;
+  duetDisabled: boolean;
+  stitchDisabled: boolean;
+  maxVideoPostDurationSec: number;
+}
+
+/**
+ * creator_info — запрашивается при каждом открытии экрана публикации (правила Direct Post).
+ * Ошибка TikTok (напр. сейчас нельзя публиковать) — пробрасывается с кодом.
+ */
+export async function tiktokCreatorInfo(accessToken: string): Promise<TiktokCreatorInfo> {
+  const res = await fetch('https://open.tiktokapis.com/v2/post/publish/creator_info/query/', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json; charset=UTF-8' },
+  });
+  const j = (await res.json().catch(() => ({}))) as {
+    data?: {
+      creator_nickname?: string;
+      creator_username?: string;
+      creator_avatar_url?: string;
+      privacy_level_options?: string[];
+      comment_disabled?: boolean;
+      duet_disabled?: boolean;
+      stitch_disabled?: boolean;
+      max_video_post_duration_sec?: number;
+    };
+    error?: { code: string; message: string };
+  };
+  if (j.error && j.error.code !== 'ok') throw new Error(`TikTok: ${j.error.code} ${j.error.message ?? ''}`.trim());
+  const d = j.data ?? {};
+  return {
+    nickname: d.creator_nickname ?? '',
+    username: d.creator_username ?? null,
+    avatarUrl: d.creator_avatar_url ?? null,
+    privacyLevelOptions: d.privacy_level_options ?? [],
+    commentDisabled: Boolean(d.comment_disabled),
+    duetDisabled: Boolean(d.duet_disabled),
+    stitchDisabled: Boolean(d.stitch_disabled),
+    maxVideoPostDurationSec: d.max_video_post_duration_sec ?? 60,
+  };
 }
 
 /** Ссылка на пост: с @username — каноническая, без него — короткая мобильная (редиректит). */

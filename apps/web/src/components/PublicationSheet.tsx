@@ -5,6 +5,7 @@ import { api } from '../lib/api.js';
 import { useMediaUrl } from '../lib/media.js';
 import { PLATFORM_ICON, PLATFORM_LABEL, StatusBadge, toLocalInput } from '../lib/publications.js';
 import { Sheet } from './Sheet.js';
+import { TikTokPostSheet } from './TikTokPostSheet.js';
 
 const EDITABLE = ['DRAFT', 'SCHEDULED'];
 const JOB_LABEL: Record<string, string> = { publish: 'Загрузка на платформу', 'publish.poll': 'Проверка статуса', stats: 'Сбор статистики' };
@@ -39,6 +40,7 @@ function PublicationBody({ id, onClose }: { id: string; onClose: () => void }) {
   const video = useMediaUrl(pub?.variant?.finalKey);
   const [when, setWhen] = useState('');
   const [texts, setTexts] = useState<{ title: string; description: string; hashtags: string } | null>(null);
+  const [tiktokOpen, setTiktokOpen] = useState(false);
 
   const refresh = () => qc.invalidateQueries();
   const closeAfter = () => {
@@ -69,6 +71,8 @@ function PublicationBody({ id, onClose }: { id: string; onClose: () => void }) {
   if (!pub) return <div className="py-8 text-center text-slate-400">Загрузка…</div>;
 
   const editable = EDITABLE.includes(pub.status);
+  // Настоящий TikTok: публикация только через экран Direct Post (явный выбор пользователя).
+  const realTiktok = pub.account?.platform === 'TIKTOK' && !pub.mock;
   const platform = PLATFORM_LABEL[pub.account?.platform] ?? pub.account?.platform;
   const t = texts ?? { title: pub.title ?? '', description: pub.description ?? '', hashtags: (pub.hashtags ?? []).join(' ') };
   const error = (publishNow.error ?? move.error ?? setStatus.error ?? cancel.error ?? saveTexts.error) as Error | null;
@@ -123,11 +127,14 @@ function PublicationBody({ id, onClose }: { id: string; onClose: () => void }) {
         <div className="rounded-md bg-red-50 p-3 text-sm text-red-700">
           <div className="font-medium">Ошибка{pub.errorCode ? ` (${pub.errorCode})` : ''}</div>
           <div className="mt-1 break-words">{pub.errorMessage ?? 'без описания — см. историю ниже'}</div>
-          {pub.licensed && (
-            <button className="btn btn-blue mt-2 w-full" disabled={publishNow.isPending} onClick={() => publishNow.mutate()}>
-              ↻ Повторить публикацию
-            </button>
-          )}
+          {pub.licensed &&
+            (realTiktok ? (
+              <button className="btn btn-blue mt-2 w-full" onClick={() => setTiktokOpen(true)}>↻ Проверить настройки и повторить</button>
+            ) : (
+              <button className="btn btn-blue mt-2 w-full" disabled={publishNow.isPending} onClick={() => publishNow.mutate()}>
+                ↻ Повторить публикацию
+              </button>
+            ))}
         </div>
       )}
 
@@ -174,7 +181,17 @@ function PublicationBody({ id, onClose }: { id: string; onClose: () => void }) {
       {/* Действия до публикации */}
       {editable && (
         <div className="flex flex-col gap-3">
-          {pub.licensed && (
+          {pub.licensed && realTiktok && (
+            <button className="btn btn-dark w-full" onClick={() => setTiktokOpen(true)}>
+              🎵 Настроить и опубликовать в TikTok
+            </button>
+          )}
+          {realTiktok && pub.needsTiktokConsent && (
+            <p className="-mt-1 text-xs text-slate-500">
+              TikTok требует, чтобы видимость и разрешения вы выбрали сами для каждого поста — поэтому публикация ждёт подтверждения.
+            </p>
+          )}
+          {pub.licensed && !realTiktok && (
             <button className="btn btn-blue w-full" disabled={publishNow.isPending} onClick={() => publishNow.mutate()}>
               🚀 Опубликовать сейчас
             </button>
@@ -199,7 +216,13 @@ function PublicationBody({ id, onClose }: { id: string; onClose: () => void }) {
               <button className="btn btn-dark" disabled={!texts || saveTexts.isPending} onClick={() => saveTexts.mutate()}>Сохранить тексты</button>
             </div>
           </details>
-          {pub.status === 'SCHEDULED' ? (
+          {realTiktok ? (
+            pub.status === 'SCHEDULED' && (
+              <button className="btn btn-ghost w-full" disabled={setStatus.isPending} onClick={() => setStatus.mutate('DRAFT')}>
+                Снять с расписания (в черновик)
+              </button>
+            )
+          ) : pub.status === 'SCHEDULED' ? (
             <button className="btn btn-ghost w-full" disabled={setStatus.isPending} onClick={() => setStatus.mutate('DRAFT')}>
               Снять с расписания (в черновик)
             </button>
@@ -219,6 +242,7 @@ function PublicationBody({ id, onClose }: { id: string; onClose: () => void }) {
         <div className="text-center text-sm text-slate-500">⏳ Идёт публикация — статус обновляется сам…</div>
       )}
       {error && <div className="text-sm text-red-600">{error.message}</div>}
+      <TikTokPostSheet id={tiktokOpen ? id : null} onClose={() => setTiktokOpen(false)} />
     </div>
   );
 }

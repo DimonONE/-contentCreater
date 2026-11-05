@@ -1,5 +1,5 @@
 import { BadRequestException, Body, Controller, ForbiddenException, Get, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
-import { prisma, transition } from '@content-move/db';
+import { decryptToken, prisma, transition } from '@content-move/db';
 import { publishEvent } from '@content-move/queue';
 import {
   createPublicationDto,
@@ -10,8 +10,10 @@ import {
   PublicationStatus,
   Queue,
   rightsConfirmed,
+  tiktokPostDto,
+  type TiktokPostSettings,
 } from '@content-move/shared';
-import { isMockPlatform } from '@content-move/providers';
+import { isMockPlatform, tiktokCreatorInfo } from '@content-move/providers';
 import { enqueueJob } from '../common/enqueue.js';
 import { parseOrThrow } from '../common/zod.pipe.js';
 
@@ -22,6 +24,14 @@ import { parseOrThrow } from '../common/zod.pipe.js';
 function mockView(p: { externalPostId: string | null; externalUrl: string | null; account: { platform: string } }) {
   const mock = isMockPlatform(p.account.platform) || Boolean(p.externalPostId?.startsWith('mock-'));
   return { mock, externalUrl: mock ? null : p.externalUrl };
+}
+
+const TIKTOK_CONSENT_REQUIRED =
+  'Публикация в TikTok требует подтверждения: откройте её и нажмите «Настроить и опубликовать в TikTok»';
+
+/** Настоящий TikTok требует явного выбора пользователя (правила Direct Post). */
+function needsTiktokConsent(p: { platformSettings: unknown; account: { platform: string } }): boolean {
+  return p.account.platform === Platform.TIKTOK && !isMockPlatform(Platform.TIKTOK) && !p.platformSettings;
 }
 
 const LICENSE_REQUIRED = 'Нужна лицензия на источник — публикация заблокирована, пока права не подтверждены';
@@ -57,7 +67,7 @@ export class PublicationsController {
       },
       orderBy: { scheduledAt: 'asc' },
     });
-    return pubs.map((p) => ({ ...p, ...mockView(p) }));
+    return pubs.map((p) => ({ ...p, ...mockView(p), needsTiktokConsent: needsTiktokConsent(p) }));
   }
 
   @Post()
@@ -124,6 +134,8 @@ export class PublicationsController {
       await transition(EntityType.PUBLICATION, id, pub.status, PublicationStatus.DRAFT, { publisher: publishEvent });
     } else if (dto.status === 'SCHEDULED' && pub.status !== PublicationStatus.SCHEDULED) {
       await assertLicensed(pub.clipVariantId);
+      const withAccount = await prisma.publication.findUnique({ where: { id }, include: { account: true } });
+      if (withAccount && needsTiktokConsent(withAccount)) throw new BadRequestException(TIKTOK_CONSENT_REQUIRED);
       const when = dto.scheduledAt ? new Date(dto.scheduledAt) : pub.scheduledAt;
       if (!when) throw new BadRequestException('Укажите время публикации');
       if (when.getTime() < Date.now() - 60_000) throw new BadRequestException('Время уже прошло — выберите новое');
@@ -160,7 +172,100 @@ export class PublicationsController {
       orderBy: { createdAt: 'asc' },
       select: { id: true, type: true, status: true, attempt: true, error: true, createdAt: true, finishedAt: true, durationMs: true },
     });
-    return { ...pub, ...mockView(pub), jobs, licensed: rightsConfirmed(pub.variant.clip.source.rightsStatus) };
+    return {
+      ...pub,
+      ...mockView(pub),
+      jobs,
+      licensed: rightsConfirmed(pub.variant.clip.source.rightsStatus),
+      needsTiktokConsent: needsTiktokConsent(pub),
+    };
+  }
+
+  /**
+   * Данные для экрана «Опубликовать в TikTok»: свежий creator_info (ник, аватар, варианты
+   * видимости, запреты взаимодействий, макс. длительность), превью и текущая подпись.
+   */
+  @Get(':id/tiktok')
+  async tiktokScreen(@Param('id') id: string) {
+    const pub = await this.tiktokPub(id);
+    let creator;
+    try {
+      creator = await tiktokCreatorInfo(decryptToken(pub.account.accessTokenEnc ?? ''));
+    } catch (e) {
+      // Правила: если сейчас публиковать нельзя — остановить и предложить повторить позже.
+      throw new BadRequestException(`TikTok сейчас не даёт публиковать с этого аккаунта — попробуйте позже. ${(e as Error).message}`);
+    }
+    return {
+      creator,
+      account: { displayName: pub.account.displayName, handle: pub.account.handle },
+      videoKey: pub.variant.finalKey,
+      durationS: Math.round((pub.variant.clip.endMs - pub.variant.clip.startMs) / 1000),
+      caption: pub.description?.trim() || `${pub.title} ${pub.hashtags.join(' ')}`.trim(),
+      licensed: rightsConfirmed(pub.variant.clip.source.rightsStatus),
+      settings: pub.platformSettings,
+      suggestedAt: pub.scheduledAt,
+    };
+  }
+
+  /** Подтверждение пользователем на экране TikTok → публикация сейчас или в выбранное время. */
+  @Post(':id/tiktok')
+  async tiktokPost(@Param('id') id: string, @Body() body: unknown) {
+    const dto = parseOrThrow(tiktokPostDto, body);
+    const pub = await this.tiktokPub(id);
+    if (!rightsConfirmed(pub.variant.clip.source.rightsStatus)) throw new ForbiddenException(LICENSE_REQUIRED);
+    if (['QUEUED', 'UPLOADING', 'PROCESSING', 'PUBLISHED'].includes(pub.status)) {
+      throw new BadRequestException('Публикация уже отправлена');
+    }
+    // Повторная проверка по свежему creator_info — UI мог устареть.
+    const creator = await tiktokCreatorInfo(decryptToken(pub.account.accessTokenEnc ?? '')).catch((e: Error) => {
+      throw new BadRequestException(`TikTok сейчас не даёт публиковать — попробуйте позже. ${e.message}`);
+    });
+    if (!creator.privacyLevelOptions.includes(dto.privacyLevel)) throw new BadRequestException('Эта видимость недоступна для аккаунта');
+    if ((dto.allowComment && creator.commentDisabled) || (dto.allowDuet && creator.duetDisabled) || (dto.allowStitch && creator.stitchDisabled)) {
+      throw new BadRequestException('Это взаимодействие отключено в настройках аккаунта TikTok');
+    }
+    const durationS = (pub.variant.clip.endMs - pub.variant.clip.startMs) / 1000;
+    if (durationS > creator.maxVideoPostDurationSec) {
+      throw new BadRequestException(`Ролик длиннее, чем разрешено аккаунту (${creator.maxVideoPostDurationSec} с)`);
+    }
+    const when = dto.publishAt ? new Date(dto.publishAt) : null;
+    if (when && when.getTime() < Date.now() - 60_000) throw new BadRequestException('Время уже прошло — выберите новое');
+
+    const settings: TiktokPostSettings = {
+      privacyLevel: dto.privacyLevel,
+      allowComment: dto.allowComment,
+      allowDuet: dto.allowDuet,
+      allowStitch: dto.allowStitch,
+      brandOrganic: dto.disclose && dto.brandOrganic,
+      brandedContent: dto.disclose && dto.brandedContent,
+      consentAt: new Date().toISOString(),
+    };
+    await prisma.publication.update({
+      where: { id },
+      data: {
+        platformSettings: settings as object,
+        description: dto.caption,
+        privacy: dto.privacyLevel === 'SELF_ONLY' ? 'PRIVATE' : 'PUBLIC',
+        status: when ? PublicationStatus.SCHEDULED : PublicationStatus.QUEUED,
+        scheduledAt: when ?? new Date(),
+        errorCode: null,
+        errorMessage: null,
+      },
+    });
+    if (!when) await enqueueJob(Queue.PUBLISH_TIKTOK, JobType.PUBLISH, 'publication', id);
+    return { ok: true, scheduled: Boolean(when) };
+  }
+
+  private async tiktokPub(id: string) {
+    const pub = await prisma.publication.findUnique({
+      where: { id },
+      include: { account: true, variant: { include: { clip: { include: { source: true } } } } },
+    });
+    if (!pub) throw new NotFoundException();
+    if (pub.account.platform !== Platform.TIKTOK) throw new BadRequestException('Это не публикация TikTok');
+    if (isMockPlatform(Platform.TIKTOK)) throw new BadRequestException('TikTok в тестовом режиме');
+    if (pub.account.status !== 'ACTIVE') throw new BadRequestException('Аккаунт TikTok отключён — переподключите в «Аккаунтах»');
+    return pub;
   }
 
   @Post(':id/publish-now')
@@ -168,7 +273,9 @@ export class PublicationsController {
     const pub = await prisma.publication.findUnique({ where: { id }, include: { account: true } });
     if (!pub) throw new NotFoundException();
     await assertLicensed(pub.clipVariantId);
-    await prisma.publication.update({ where: { id }, data: { status: PublicationStatus.QUEUED, scheduledAt: new Date() } });
+    if (needsTiktokConsent(pub)) throw new BadRequestException(TIKTOK_CONSENT_REQUIRED);
+    // Новая попытка — прежняя ошибка больше не актуальна.
+    await prisma.publication.update({ where: { id }, data: { status: PublicationStatus.QUEUED, scheduledAt: new Date(), errorCode: null, errorMessage: null } });
     const queue = pub.account.platform === Platform.YOUTUBE ? Queue.PUBLISH_YOUTUBE : Queue.PUBLISH_TIKTOK;
     await enqueueJob(queue, JobType.PUBLISH, 'publication', id);
     return { ok: true };

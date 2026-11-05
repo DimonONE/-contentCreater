@@ -175,6 +175,42 @@ export const patchPublicationDto = z.object({
   /** CANCELLED — отмена; DRAFT — снять с расписания (время сохраняется); SCHEDULED — вернуть. */
   status: z.enum(['CANCELLED', 'DRAFT', 'SCHEDULED']).optional(),
 });
+/**
+ * Экран «Опубликовать в TikTok» (правила Direct Post): приватность выбирает пользователь
+ * из creator_info (без значения по умолчанию), взаимодействия выключены по умолчанию,
+ * раскрытие рекламы — «Ваш бренд» / «Брендированный контент», явное согласие.
+ */
+export const tiktokPostDto = z
+  .object({
+    caption: z.string().max(2200),
+    privacyLevel: z.string().min(1, "Выберите, кто может смотреть видео"),
+    allowComment: z.boolean(),
+    allowDuet: z.boolean(),
+    allowStitch: z.boolean(),
+    disclose: z.boolean(),
+    brandOrganic: z.boolean(),
+    brandedContent: z.boolean(),
+    /** null — опубликовать сейчас; ISO — в это время */
+    publishAt: z.string().datetime().nullable(),
+  })
+  .refine((v) => !v.disclose || v.brandOrganic || v.brandedContent, {
+    message: 'Укажите, что продвигает контент: ваш бренд, сторонний бренд или оба',
+  })
+  .refine((v) => !(v.disclose && v.brandedContent && v.privacyLevel === 'SELF_ONLY'), {
+    message: 'Брендированный контент нельзя публиковать с видимостью «Только я»',
+  });
+export type TiktokPostDto = z.infer<typeof tiktokPostDto>;
+
+export interface TiktokPostSettings {
+  privacyLevel: string;
+  allowComment: boolean;
+  allowDuet: boolean;
+  allowStitch: boolean;
+  brandOrganic: boolean;
+  brandedContent: boolean;
+  consentAt: string;
+}
+
 export type PatchPublicationDto = z.infer<typeof patchPublicationDto>;
 
 export const cursorQuery = z.object({
