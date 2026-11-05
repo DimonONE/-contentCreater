@@ -1,4 +1,4 @@
-import { BadRequestException, Body, ConflictException, Controller, Get, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
 import { Prisma, prisma, transition } from '@content-move/db';
 import { publishEvent } from '@content-move/queue';
 import {
@@ -11,6 +11,8 @@ import {
   Queue,
 } from '@content-move/shared';
 import { enqueueJob } from '../common/enqueue.js';
+import { deleteClip } from '../common/sources.js';
+import { createMontageClip } from './videos.controller.js';
 import { parseOrThrow } from '../common/zod.pipe.js';
 
 const BUSY: ClipStatus[] = [ClipStatus.CUTTING, ClipStatus.DUBBING, ClipStatus.RENDERING];
@@ -36,14 +38,15 @@ export class ClipsController {
         variants: {
           include: {
             publications: {
-              select: { id: true, status: true, scheduledAt: true, externalUrl: true, account: { select: { platform: true, language: true, displayName: true } } },
+              select: { id: true, status: true, scheduledAt: true, externalPostId: true, account: { select: { platform: true, language: true, displayName: true } } },
             },
           },
         },
         // Для редактора границ: исходник для просмотра фрагмента.
         source: { select: { id: true, title: true, originalKey: true, durationS: true, rightsStatus: true } },
       },
-      orderBy: { aiScore: 'desc' },
+      // Сначала новые (раньше — по оценке ИИ, и старые оказывались наверху).
+      orderBy: { createdAt: 'desc' },
     });
   }
 
@@ -61,23 +64,8 @@ export class ClipsController {
       const track = await prisma.musicTrack.findUnique({ where: { id: dto.music } });
       if (!track?.fileKey) throw new BadRequestException('Трек не найден в библиотеке');
     }
-    const clip = await prisma.clip.create({
-      data: {
-        sourceVideoId: source.id,
-        startMs: 0,
-        endMs: dto.targetS * 1000,
-        title: dto.title,
-        hookText: dto.hookText,
-        aiScore: 0,
-        status: ClipStatus.APPROVED,
-        music: dto.music,
-        musicMix: dto.musicMix,
-        cropMode: dto.cropMode,
-        montageTargetS: dto.targetS,
-      },
-    });
-    await enqueueJob(Queue.CLIP_CUT, JobType.CUT, 'clip', clip.id);
-    return clip;
+    const { sourceVideoId: _src, ...opts } = dto;
+    return createMontageClip(source.id, opts);
   }
 
   /** Пересобрать эдит: новые шоты (например, после смены трека с другим темпом). */
@@ -161,6 +149,13 @@ export class ClipsController {
       await transition(EntityType.CLIP, id, clip.status, ClipStatus.DISCARDED, { publisher: publishEvent });
     }
     return prisma.clip.findUnique({ where: { id }, include: { variants: true } });
+  }
+
+  /** Удалить клип с файлами (опубликованные посты на платформе остаются). */
+  @Delete(':id')
+  async remove(@Param('id') id: string) {
+    await deleteClip(id);
+    return { ok: true };
   }
 
   @Post(':id/rerender')

@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../lib/api.js';
 import { fmtTime, useMediaUrl } from '../lib/media.js';
 import { Sheet } from '../components/Sheet.js';
 import { ClipEditor } from '../components/ClipEditor.js';
+import { ConfirmButton, fmtWhen } from '../components/ConfirmButton.js';
 
 const RIGHTS = ['UNKNOWN', 'OWN', 'LICENSED', 'CREATIVE_COMMONS', 'AUTHOR_PERMISSION', 'REJECTED'];
 const RIGHTS_LABEL: Record<string, string> = {
@@ -146,6 +147,15 @@ export default function SourceDetail() {
   const qc = useQueryClient();
   const [openClipId, setOpenClipId] = useState<string | null>(null);
   const [montageOpen, setMontageOpen] = useState(false);
+  const navigate = useNavigate();
+  const removeSource = useMutation({
+    mutationFn: () => api.del(`/sources/${id}`),
+    onSuccess: () => {
+      qc.invalidateQueries();
+      navigate('/sources');
+    },
+  });
+  const removeClip = useMutation({ mutationFn: (clipId: string) => api.del(`/clips/${clipId}`), onSuccess: () => qc.invalidateQueries() });
   const { data: src } = useQuery({ queryKey: ['source', id], queryFn: () => api.get<any>(`/sources/${id}`) });
   const { data: jobs } = useQuery({ queryKey: ['jobs', 'source', id], queryFn: () => api.get<any[]>(`/jobs?entityType=source&entityId=${id}`) });
   const { data: settings } = useQuery({ queryKey: ['settings'], queryFn: () => api.get<any>('/settings'), staleTime: 60_000 });
@@ -165,7 +175,10 @@ export default function SourceDetail() {
 
   if (!src) return <div>Загрузка…</div>;
   const transcript = src.transcript?.segments as { segments?: any[] } | undefined;
-  const clips: any[] = [...(src.clips ?? [])].sort((a, b) => Number(b.status === 'PROPOSED') - Number(a.status === 'PROPOSED'));
+  // Сначала ждущие проверки, внутри — новые сверху.
+  const clips: any[] = [...(src.clips ?? [])].sort(
+    (a, b) => Number(b.status === 'PROPOSED') - Number(a.status === 'PROPOSED') || +new Date(b.createdAt) - +new Date(a.createdAt),
+  );
   const opened = clips.find((c) => c.id === openClipId);
   const proposed = clips.filter((c) => c.status === 'PROPOSED').length;
 
@@ -173,7 +186,7 @@ export default function SourceDetail() {
     <div>
       <h1 className="mb-1 break-words text-xl font-bold sm:text-2xl">{src.title}</h1>
       <div className="mb-4 text-sm text-slate-500">
-        {src.channelName} · {Number(src.views).toLocaleString()} просмотров · {src.status}
+        добавлен {fmtWhen(src.createdAt)} · {src.channelName} · {Number(src.views).toLocaleString()} просмотров · {src.status}
         {src.url && (
           <>
             {' · '}
@@ -218,6 +231,9 @@ export default function SourceDetail() {
                 {c.status === 'READY' && (
                   <Link className="btn-sm btn-ghost" to="/clips">Смотреть</Link>
                 )}
+                {!['CUTTING', 'DUBBING', 'RENDERING'].includes(c.status) && (
+                  <ConfirmButton onConfirm={() => removeClip.mutate(c.id)}>✕</ConfirmButton>
+                )}
               </div>
             ))}
             {clips.length === 0 && <div className="text-sm text-slate-400">Клипов пока нет</div>}
@@ -248,6 +264,20 @@ export default function SourceDetail() {
           </div>
         </div>
       )}
+
+      <div className="mt-8 border-t border-slate-200 pt-4">
+        <ConfirmButton
+          className="btn btn-ghost text-red-600"
+          confirmText="Удалить источник, все его клипы и файлы?"
+          onConfirm={() => removeSource.mutate()}
+          disabled={removeSource.isPending}
+        >
+          🗑 Удалить источник
+        </ConfirmButton>
+        {(removeSource.error ?? removeClip.error) && (
+          <div className="mt-2 text-sm text-red-600">{((removeSource.error ?? removeClip.error) as Error).message}</div>
+        )}
+      </div>
 
       <Sheet open={montageOpen} title="Собрать эдит" onClose={() => setMontageOpen(false)}>
         {montageOpen && <MontageForm sourceId={src.id} onDone={() => setMontageOpen(false)} />}

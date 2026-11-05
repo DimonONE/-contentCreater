@@ -9,8 +9,16 @@ const AUTH_URL = 'https://www.tiktok.com/v2/auth/authorize/';
 const TOKEN_URL = 'https://open.tiktokapis.com/v2/oauth/token/';
 const USER_URL = 'https://open.tiktokapis.com/v2/user/info/';
 
-// user.info.profile — ради username (ссылка на пост tiktok.com/@username/video/ID).
-export const TIKTOK_SCOPES = ['user.info.basic', 'user.info.profile', 'video.upload', 'video.publish'];
+/**
+ * Запрашиваемые scopes должны быть включены в приложении (и в Sandbox отдельно), иначе
+ * TikTok отвечает ошибкой «scope». По умолчанию — минимум для Direct Post. Добавить
+ * user.info.profile (username → каноническая ссылка на пост) можно через TIKTOK_SCOPES.
+ */
+export const tiktokScopes = (): string[] =>
+  (process.env.TIKTOK_SCOPES || 'user.info.basic,video.upload,video.publish')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
 
 export interface TiktokTokens {
   accessToken: string;
@@ -32,7 +40,7 @@ export function tiktokAuthorizeUrl(redirectUri: string, state: string): string {
   const url = new URL(AUTH_URL);
   url.searchParams.set('client_key', clientKey());
   url.searchParams.set('response_type', 'code');
-  url.searchParams.set('scope', TIKTOK_SCOPES.join(','));
+  url.searchParams.set('scope', tiktokScopes().join(','));
   url.searchParams.set('redirect_uri', redirectUri);
   url.searchParams.set('state', state);
   return url.toString();
@@ -83,9 +91,20 @@ export async function tiktokUserInfo(accessToken: string): Promise<{ displayName
     if (!res?.ok) return null;
     return ((await res.json().catch(() => ({}))) as { data?: { user?: { display_name?: string; username?: string } } }).data?.user ?? null;
   };
-  // username требует user.info.profile — если scope не выдан, берём хотя бы имя.
+  // username требует user.info.profile — если scope не выдан, берём хотя бы имя,
+  // а username — из creator_info (доступен со scope video.publish).
   const user = (await get('open_id,display_name,username')) ?? (await get('open_id,display_name'));
-  return { displayName: user?.display_name ?? null, username: user?.username ?? null };
+  const username = user?.username ?? (await creatorUsername(accessToken));
+  return { displayName: user?.display_name ?? null, username };
+}
+
+async function creatorUsername(accessToken: string): Promise<string | null> {
+  const res = await fetch('https://open.tiktokapis.com/v2/post/publish/creator_info/query/', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json; charset=UTF-8' },
+  }).catch(() => null);
+  if (!res?.ok) return null;
+  return ((await res.json().catch(() => ({}))) as { data?: { creator_username?: string } }).data?.creator_username ?? null;
 }
 
 /** Ссылка на пост: с @username — каноническая, без него — короткая мобильная (редиректит). */

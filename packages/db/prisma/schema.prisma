@@ -221,6 +221,9 @@ model SourceVideo {
   status       SourceStatus @default(DISCOVERED)
   /// Анализ динамики для эдитов: { stepMs, loudDb[], scenesMs[] } (кэш, считается при первой сборке)
   analysis     Json?
+  /// «Создать видео»: заказанный эдит { targetS, music, musicMix, cropMode, title, hookText } —
+  /// воркер загрузки создаст клип, как только исходник скачается
+  pendingMontage Json?  @map("pending_montage")
   originalKey  String?      @map("original_key")
   hasSpeech    Boolean      @default(true) @map("has_speech")
   ruleId       String?      @map("rule_id")

@@ -132,6 +132,20 @@ export const createMontageDto = z.object({
 });
 export type CreateMontageDto = z.infer<typeof createMontageDto>;
 
+/** «Создать видео»: ссылка или скачанный источник + что из него сделать. */
+export const createVideoDto = z
+  .object({
+    url: z.string().url().optional(),
+    sourceId: z.string().optional(),
+    /** montage — эдит из ярких моментов; auto — система предложит клипы; manual — фрагмент вручную */
+    kind: z.enum(['montage', 'auto', 'manual']).default('montage'),
+    /** Оператор подтверждает права/лицензию — иначе ролик готовится, но не публикуется */
+    licensed: z.boolean().default(false),
+    montage: createMontageDto.omit({ sourceVideoId: true }).default({}),
+  })
+  .refine((v) => Boolean(v.url) !== Boolean(v.sourceId), { message: 'Укажите ссылку или выберите скачанное видео' });
+export type CreateVideoDto = z.infer<typeof createVideoDto>;
+
 export const createManualClipDto = z.object({
   sourceVideoId: z.string(),
   startMs: z.number().int().nonnegative(),

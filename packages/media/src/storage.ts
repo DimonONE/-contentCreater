@@ -3,12 +3,14 @@
  * Ключи: sources/{id}/original.mp4, clips/{id}/raw.mp4, clips/{id}/{lang}/final.mp4 и т.п.
  */
 import { createReadStream, createWriteStream } from 'node:fs';
-import { copyFile, mkdir, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pipeline } from 'node:stream/promises';
 import {
+  DeleteObjectsCommand,
   GetObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
   type GetObjectCommandOutput,
@@ -93,6 +95,27 @@ export async function downloadFile(key: string, localPath: string): Promise<stri
   await mkdir(dirname(localPath), { recursive: true });
   await pipeline(out.Body as Readable, createWriteStream(localPath));
   return localPath;
+}
+
+/**
+ * Удалить все файлы под префиксом (напр. clips/{id}/ или sources/{id}/) — при удалении
+ * клипа/источника, чтобы медиа не копились на диске.
+ */
+export async function deletePrefix(prefix: string): Promise<void> {
+  if (!prefix.endsWith('/') || prefix.length < 3) throw new Error(`небезопасный префикс: ${prefix}`);
+  if (MOCK()) {
+    const root = resolve(mockRoot());
+    const target = mockFilePath(prefix.slice(0, -1));
+    if (target && target.startsWith(root)) await rm(target, { recursive: true, force: true });
+    return;
+  }
+  let token: string | undefined;
+  do {
+    const page = await getS3().send(new ListObjectsV2Command({ Bucket: bucket(), Prefix: prefix, ContinuationToken: token }));
+    const objects = (page.Contents ?? []).map((o) => ({ Key: o.Key! }));
+    if (objects.length) await getS3().send(new DeleteObjectsCommand({ Bucket: bucket(), Delete: { Objects: objects } }));
+    token = page.IsTruncated ? page.NextContinuationToken : undefined;
+  } while (token);
 }
 
 /** Короткоживущий presigned URL (ТЗ 11: ≤ 15 мин). */

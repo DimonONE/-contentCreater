@@ -141,17 +141,30 @@ export class TiktokPublisher implements Publisher {
 
   private throwOnError(error?: { code: string; message: string }): void {
     if (!error || error.code === 'ok') return;
+    // Понятные тексты для оператора + код TikTok в скобках для поиска в документации.
+    const msg = (text: string) => `${text} (TikTok: ${error.code})`;
     switch (error.code) {
-      case 'spam_risk_too_many_posts':
-        throw WorkerError.retryable(ErrorCode.SPAM_RISK, error.message);
-      case 'reached_active_user_cap':
-        throw WorkerError.fatal(ErrorCode.ACTIVE_USER_CAP, error.message);
       case 'unaudited_client_can_only_post_to_private_accounts':
-        throw WorkerError.fatal(ErrorCode.UNAUDITED_PRIVATE_ONLY, error.message);
+        throw WorkerError.fatal(
+          ErrorCode.UNAUDITED_PRIVATE_ONLY,
+          msg('Пока приложение не прошло аудит TikTok, публиковать можно только в закрытый аккаунт. В TikTok: Профиль → ☰ → Настройки и конфиденциальность → Конфиденциальность → «Закрытый аккаунт», затем «Повторить»'),
+        );
+      case 'spam_risk_too_many_posts':
+      case 'spam_risk_user_banned_from_posting':
+        throw WorkerError.retryable(ErrorCode.SPAM_RISK, msg('TikTok ограничил частоту публикаций для аккаунта — повторим позже'));
+      case 'reached_active_user_cap':
+        throw WorkerError.fatal(ErrorCode.ACTIVE_USER_CAP, msg('Достигнут лимит пользователей неаудированного приложения TikTok на сегодня'));
+      case 'access_token_invalid':
+      case 'scope_not_authorized':
+        throw WorkerError.fatal(ErrorCode.TOKEN_REVOKED, msg('Доступ к аккаунту TikTok недействителен — переподключите аккаунт в «Аккаунтах»'));
+      case 'privacy_level_option_mismatch':
+      case 'invalid_params':
+        throw WorkerError.fatal(ErrorCode.UPLOAD_FAILED, msg(`TikTok отклонил параметры поста: ${error.message}`));
       default:
-        throw WorkerError.retryable(ErrorCode.UPLOAD_FAILED, `${error.code}: ${error.message}`);
+        throw WorkerError.retryable(ErrorCode.UPLOAD_FAILED, msg(error.message || 'ошибка публикации'));
     }
   }
+
 }
 
 /**

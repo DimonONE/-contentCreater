@@ -17,6 +17,7 @@ import {
   retryQueueForAttempt,
   WorkerError,
   type JobMessage,
+  asWorkerError,
 } from '@content-move/shared';
 import { getChannel, publishDead, publishRetry } from './rabbit.js';
 import { getRedis, withEntityLock } from './redis.js';
@@ -131,7 +132,7 @@ async function handleError(
 ): Promise<void> {
   const error = err instanceof Error ? err : new Error(String(err));
   const kind = classifyError(err);
-  const errorCode = err instanceof WorkerError ? err.code : 'UNKNOWN';
+  const errorCode = asWorkerError(err)?.code ?? 'UNKNOWN';
   const nextAttempt = msg.attempt + 1;
   const willRetry = kind === ErrorKind.RETRYABLE && nextAttempt < opts.maxAttempts;
 

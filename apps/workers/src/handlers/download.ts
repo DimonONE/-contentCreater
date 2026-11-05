@@ -3,9 +3,11 @@
  * Вход — source в APPROVED с подтверждёнными правами; иначе RIGHTS_NOT_CONFIRMED.
  */
 import { join } from 'node:path';
-import { prisma, transition } from '@content-move/db';
+import { Prisma, prisma, transition } from '@content-move/db';
 import { loadSettings, type WorkerContext } from '@content-move/queue';
 import {
+  ClipStatus,
+  type CropMode,
   EntityType,
   ErrorCode,
   JobType,
@@ -68,5 +70,32 @@ export async function handleDownload(ctx: WorkerContext): Promise<void> {
   await transition(EntityType.SOURCE, src.id, SourceStatus.DOWNLOADING, SourceStatus.DOWNLOADED, {
     publisher,
   });
+
+  // «Создать видео»: заказанный эдит — клип создаём сразу после скачивания (анализ
+  // источника идёт параллельно, шоты подберёт cut по своему анализу динамики).
+  const pending = src.pendingMontage as {
+    targetS: number; music: string; musicMix: string; cropMode: CropMode; title: string; hookText: string;
+  } | null;
+  if (pending) {
+    await prisma.$transaction(async (tx) => {
+      const clip = await tx.clip.create({
+        data: {
+          sourceVideoId: src.id,
+          startMs: 0,
+          endMs: pending.targetS * 1000,
+          title: pending.title,
+          hookText: pending.hookText,
+          aiScore: 0,
+          status: ClipStatus.APPROVED,
+          music: pending.music,
+          musicMix: pending.musicMix,
+          cropMode: pending.cropMode,
+          montageTargetS: pending.targetS,
+        },
+      });
+      await tx.sourceVideo.update({ where: { id: src.id }, data: { pendingMontage: Prisma.DbNull } });
+      await enqueue(tx, Queue.CLIP_CUT, JobType.CUT, 'clip', clip.id);
+    });
+  }
   await ctx.progress('done', 100);
 }

@@ -11,8 +11,18 @@ import {
   Queue,
   rightsConfirmed,
 } from '@content-move/shared';
+import { isMockPlatform } from '@content-move/providers';
 import { enqueueJob } from '../common/enqueue.js';
 import { parseOrThrow } from '../common/zod.pipe.js';
+
+/**
+ * Тестовая публикация: аккаунт на заглушке или пост «опубликован» заглушкой (mock-…).
+ * Такие посты никуда не уходили — ссылку не показываем (старые записи хранили example.com).
+ */
+function mockView(p: { externalPostId: string | null; externalUrl: string | null; account: { platform: string } }) {
+  const mock = isMockPlatform(p.account.platform) || Boolean(p.externalPostId?.startsWith('mock-'));
+  return { mock, externalUrl: mock ? null : p.externalUrl };
+}
 
 const LICENSE_REQUIRED = 'Нужна лицензия на источник — публикация заблокирована, пока права не подтверждены';
 
@@ -29,13 +39,13 @@ async function assertLicensed(clipVariantId: string): Promise<void> {
 @Controller('publications')
 export class PublicationsController {
   @Get()
-  list(
+  async list(
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('account') account?: string,
     @Query('status') status?: string,
   ) {
-    return prisma.publication.findMany({
+    const pubs = await prisma.publication.findMany({
       where: {
         platformAccountId: account || undefined,
         status: status as PublicationStatus | undefined,
@@ -47,6 +57,7 @@ export class PublicationsController {
       },
       orderBy: { scheduledAt: 'asc' },
     });
+    return pubs.map((p) => ({ ...p, ...mockView(p) }));
   }
 
   @Post()
@@ -149,7 +160,7 @@ export class PublicationsController {
       orderBy: { createdAt: 'asc' },
       select: { id: true, type: true, status: true, attempt: true, error: true, createdAt: true, finishedAt: true, durationMs: true },
     });
-    return { ...pub, jobs, licensed: rightsConfirmed(pub.variant.clip.source.rightsStatus) };
+    return { ...pub, ...mockView(pub), jobs, licensed: rightsConfirmed(pub.variant.clip.source.rightsStatus) };
   }
 
   @Post(':id/publish-now')

@@ -94,8 +94,22 @@ export class WorkerError extends Error {
 }
 
 /** Эвристика классификации «сырых» ошибок (сеть, 429, 5xx → retryable). */
+/**
+ * WorkerError по признакам, а не только instanceof: при нескольких копиях модуля
+ * (пакеты воркспейса) instanceof не срабатывает — и фатальная ошибка платформы
+ * считалась «неизвестной» и ретраилась.
+ */
+export function asWorkerError(err: unknown): WorkerError | null {
+  if (err instanceof WorkerError) return err;
+  if (err && typeof err === 'object' && (err as { name?: string }).name === 'WorkerError' && 'code' in err && 'kind' in err) {
+    return err as WorkerError;
+  }
+  return null;
+}
+
 export function classifyError(err: unknown): ErrorKind {
-  if (err instanceof WorkerError) return err.kind;
+  const we = asWorkerError(err);
+  if (we) return we.kind;
   const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
   if (
     msg.includes('timeout') ||

@@ -85,14 +85,22 @@ function PublicationBody({ id, onClose }: { id: string; onClose: () => void }) {
             {PLATFORM_ICON[pub.account?.platform]} {platform} · {pub.account?.displayName}
             {pub.account?.handle && ` (@${pub.account.handle})`} · {pub.variant?.lang?.toUpperCase()}
           </div>
-          <div className="mt-2">
+          <div className="mt-2 flex gap-1">
             <StatusBadge status={pub.status} />
+            {pub.mock && <span className="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-500">тест</span>}
           </div>
         </div>
       </div>
 
+      {pub.mock && (
+        <div className="rounded-md bg-slate-50 p-3 text-sm text-slate-600">
+          🧪 <b>Тестовая публикация.</b> Прошла через заглушку — в {platform} ничего не отправлялось, поэтому ссылки на пост нет.
+          Настоящие публикации идут через подключённые в «Аккаунтах» аккаунты без метки «тестовый».
+        </div>
+      )}
+
       {/* Результат: ссылка на пост */}
-      {pub.status === 'PUBLISHED' &&
+      {pub.status === 'PUBLISHED' && !pub.mock &&
         (pub.externalUrl ? (
           <a className="btn btn-dark w-full" href={pub.externalUrl} target="_blank" rel="noreferrer">
             {PLATFORM_ICON[pub.account?.platform]} Открыть пост в {platform} ↗

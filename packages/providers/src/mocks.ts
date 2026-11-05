@@ -246,11 +246,12 @@ export class MockPublisher implements Publisher {
 
   async publish(input: PublishInput): Promise<{ externalId: string; url: string }> {
     const id = `mock-${input.platform}-${Date.now()}-${hashString(input.title) % 1000}`;
-    return { externalId: id, url: `https://example.com/${input.platform.toLowerCase()}/watch/${id}` };
+    // Заглушка ничего не публикует — ссылки на пост нет (раньше был фиктивный example.com).
+    return { externalId: id, url: '' };
   }
 
   async checkStatus(externalId: string): Promise<{ state: 'published'; url: string }> {
-    return { state: 'published', url: `https://example.com/watch/${externalId}` };
+    return { state: 'published', url: '' };
   }
 
   async getCreatorInfo(): Promise<CreatorInfo> {

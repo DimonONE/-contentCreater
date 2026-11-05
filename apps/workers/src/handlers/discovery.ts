@@ -20,6 +20,7 @@ import {
   scoreCandidate,
   SourceStatus,
   WorkerError,
+  asWorkerError,
   type CandidateVideo,
 } from '@content-move/shared';
 import { getDiscoveryProvider } from '@content-move/providers';
@@ -83,7 +84,7 @@ export async function handleDiscovery(ctx: WorkerContext): Promise<void> {
       discoveryCtx,
     );
   } catch (e) {
-    if (e instanceof WorkerError && e.code === ErrorCode.QUOTA_EXCEEDED) {
+    if (asWorkerError(e)?.code === ErrorCode.QUOTA_EXCEEDED) {
       logger.warn('правило пропущено: бюджет квоты исчерпан');
       return; // не ошибка пайплайна — просто пропуск
     }

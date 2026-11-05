@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Patch, Post, Put, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import { prisma, transition } from '@content-move/db';
 import { publishEvent } from '@content-move/queue';
 import {
@@ -14,10 +14,9 @@ import {
   scoreCandidate,
   SourceStatus,
 } from '@content-move/shared';
-import { getDiscoveryProvider, isMockPlatform, isMockUrl, resolveDirectMediaUrl, resolveViaYtDlp } from '@content-move/providers';
 import { enqueueJob } from '../common/enqueue.js';
 import { parseOrThrow } from '../common/zod.pipe.js';
-import { startDownloadIfReady } from '../common/sources.js';
+import { createSourceFromUrl, deleteSource, startDownloadIfReady } from '../common/sources.js';
 import { saveProof } from '../common/upload.js';
 
 @Controller('sources')
@@ -30,6 +29,7 @@ export class SourcesController {
     @Query('q') q?: string,
     @Query('cursor') cursor?: string,
     @Query('limit') limit = '20',
+    @Query('sort') sort = 'new',
   ) {
     const take = Math.min(100, Number(limit) || 20);
     const items = await prisma.sourceVideo.findMany({
@@ -39,7 +39,8 @@ export class SourcesController {
         rightsStatus: rights as RightsStatus | undefined,
         title: q ? { contains: q, mode: 'insensitive' } : undefined,
       },
-      orderBy: [{ score: 'desc' }, { createdAt: 'desc' }],
+      // По умолчанию — сначала новые; sort=score — по рейтингу популярности.
+      orderBy: sort === 'score' ? [{ score: 'desc' }, { createdAt: 'desc' }] : [{ createdAt: 'desc' }, { id: 'desc' }],
       take: take + 1,
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
     });
@@ -50,59 +51,9 @@ export class SourcesController {
   @Post()
   async create(@Body() body: unknown) {
     const dto = parseOrThrow(createSourceDto, body);
-    const url = dto.url!;
-    // Прямой файл — сразу; адреса заглушки — заглушкой; YouTube с ключом API на реальной
-    // платформе — через API; остальное (в т.ч. YouTube без ключа) — метаданные через yt-dlp.
-    const platform = url.includes('tiktok') ? Platform.TIKTOK : Platform.YOUTUBE;
-    const viaApi = platform === Platform.YOUTUBE && Boolean(process.env.YOUTUBE_API_KEY) && !isMockPlatform(platform);
-    const candidate =
-      resolveDirectMediaUrl(url) ??
-      (isMockUrl(url) || (isMockPlatform(platform) && !/^https?:\/\/(www\.|m\.)?(youtube\.com|youtu\.be|tiktok\.com|vm\.tiktok\.com)\//i.test(url))
-        ? await getDiscoveryProvider(platform).resolveUrl(url)
-        : viaApi || platform === Platform.TIKTOK
-          ? await getDiscoveryProvider(platform).resolveUrl(url)
-          : await resolveViaYtDlp(url));
-    if (!candidate) throw new BadRequestException('Не удалось разобрать ссылку');
-
-    const score = scoreCandidate(
-      {
-        views: candidate.views,
-        likes: candidate.likes,
-        comments: candidate.comments,
-        publishedAt: new Date(candidate.publishedAt),
-        hasSpeech: candidate.hasSpeech,
-      },
-      { views: 1, viewsPerDay: 1, engagement: 1, hasSpeech: 1 },
-    );
-
-    // Канал из белого списка → права сразу (если оператор не указал свои).
-    const allowed = findAllowedChannel(await prisma.allowedChannel.findMany({ where: { platform: candidate.platform } }), candidate);
-    const rightsStatus = dto.rightsStatus ?? allowed?.rightsStatus ?? (candidate.isCreativeCommons ? RightsStatus.CREATIVE_COMMONS : RightsStatus.UNKNOWN);
-    const rightsNote = dto.rightsNote ?? (allowed ? `Канал в белом списке${allowed.note ? `: ${allowed.note}` : ''}` : undefined);
-
-    return prisma.sourceVideo.upsert({
-      where: { platform_externalId: { platform: candidate.platform, externalId: candidate.externalId } },
-      create: {
-        platform: candidate.platform,
-        externalId: candidate.externalId,
-        url: candidate.url,
-        title: candidate.title,
-        channelName: candidate.channelName,
-        channelId: candidate.channelId,
-        views: BigInt(candidate.views),
-        likes: BigInt(candidate.likes),
-        comments: BigInt(candidate.comments),
-        durationS: candidate.durationS,
-        publishedAt: new Date(candidate.publishedAt),
-        score,
-        hasSpeech: candidate.hasSpeech,
-        rightsStatus,
-        rightsNote,
-        status: SourceStatus.DISCOVERED,
-      },
-      update: {},
-    });
+    return createSourceFromUrl(dto.url!, dto.rightsStatus, dto.rightsNote);
   }
+
 
   @Get(':id')
   async get(@Param('id') id: string) {
@@ -178,6 +129,24 @@ export class SourcesController {
     if (!src) throw new NotFoundException();
     const rightsProofKey = await saveProof(`rights/${id}`, filename, body);
     return prisma.sourceVideo.update({ where: { id }, data: { rightsProofKey } });
+  }
+
+  /** Удалить источник со всеми клипами, публикациями и файлами. */
+  @Delete(':id')
+  async remove(@Param('id') id: string) {
+    await deleteSource(id);
+    return { ok: true };
+  }
+
+  /** Пакетное удаление; занятые (в обработке) пропускаются и возвращаются в skipped. */
+  @Post('bulk-delete')
+  async bulkDelete(@Body() body: unknown) {
+    const { ids } = parseOrThrow(bulkSourceDto.pick({ ids: true }), body);
+    const skipped: { id: string; reason: string }[] = [];
+    for (const id of ids) {
+      await deleteSource(id).catch((e: Error) => skipped.push({ id, reason: e.message }));
+    }
+    return { ok: true, deleted: ids.length - skipped.length, skipped };
   }
 
   @Post(':id/retry')

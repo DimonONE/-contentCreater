@@ -59,6 +59,7 @@ export default function Publications() {
             </div>
             <div className="flex shrink-0 flex-col items-end gap-1">
               <StatusBadge status={p.status} />
+              {p.mock && <span className="text-xs text-slate-400">тест</span>}
               {p.status === 'PUBLISHED' && p.externalUrl && <span className="text-xs text-blue-600">ссылка ↗</span>}
               {['UNKNOWN', 'REJECTED'].includes(p.variant?.clip?.source?.rightsStatus) && <span className="text-xs text-amber-700">🔒 лицензия</span>}
             </div>

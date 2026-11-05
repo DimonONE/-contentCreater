@@ -1,4 +1,6 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { NewVideoSheet } from '../components/NewVideoSheet.js';
 import { api } from '../lib/api.js';
 import type { DashboardSummary } from '@content-move/shared';
 
@@ -21,11 +23,16 @@ export default function Dashboard() {
     queryFn: () => api.get<DashboardSummary>('/dashboard/summary'),
     refetchInterval: 5000,
   });
+  const [creating, setCreating] = useState(false);
   if (!data) return <div>Загрузка…</div>;
 
   return (
     <div>
-      <h1 className="page-title">Дашборд</h1>
+      <div className="mb-4 flex items-center justify-between gap-2">
+        <h1 className="page-title !mb-0">Дашборд</h1>
+        <button className="btn btn-dark ml-auto" onClick={() => setCreating(true)}>➕ Создать видео</button>
+      </div>
+      <NewVideoSheet open={creating} onClose={() => setCreating(false)} />
       <div className="mb-4 grid grid-cols-2 gap-3 sm:mb-6 sm:gap-4 lg:grid-cols-4">
         <div className="card"><div className="text-xs text-slate-500 sm:text-sm">Постов сегодня</div><div className="text-2xl font-bold">{data.postsToday}</div></div>
         <div className="card"><div className="text-xs text-slate-500 sm:text-sm">Постов завтра</div><div className="text-2xl font-bold">{data.postsTomorrow}</div></div>

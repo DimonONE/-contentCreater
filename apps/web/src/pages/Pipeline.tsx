@@ -1,4 +1,8 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
+import { fmtWhen } from '../components/ConfirmButton.js';
+import { NewVideoSheet } from '../components/NewVideoSheet.js';
+
+const KIND_LABEL: Record<string, string> = { source: 'источник', clip: 'клип', publication: 'публикация' };
 import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../lib/api.js';
@@ -9,6 +13,8 @@ interface Card {
   kind: 'source' | 'clip' | 'publication';
   status: string;
   sourceId?: string;
+  /** Последнее изменение — для сортировки «сначала новые» и подписи */
+  at: string;
 }
 
 const COLUMNS: { key: string; label: string; match: (c: Card) => boolean }[] = [
@@ -44,19 +50,25 @@ export default function Pipeline() {
   });
 
   const cards: Card[] = [
-    ...(sources.data?.items ?? []).map((s) => ({ id: s.id, title: s.title, kind: 'source' as const, status: s.status, sourceId: s.id })),
-    ...(clips.data ?? []).map((c) => ({ id: c.id, title: c.title, kind: 'clip' as const, status: c.status, sourceId: c.sourceVideoId })),
-    ...(pubs.data ?? []).map((p) => ({ id: p.id, title: p.title || 'Публикация', kind: 'publication' as const, status: p.status })),
+    ...(sources.data?.items ?? []).map((s) => ({ id: s.id, title: s.title, kind: 'source' as const, status: s.status, sourceId: s.id, at: s.updatedAt ?? s.createdAt })),
+    ...(clips.data ?? []).map((c) => ({ id: c.id, title: c.title, kind: 'clip' as const, status: c.status, sourceId: c.sourceVideoId, at: c.updatedAt ?? c.createdAt })),
+    ...(pubs.data ?? []).map((p) => ({ id: p.id, title: p.title || 'Публикация', kind: 'publication' as const, status: p.status, at: p.publishedAt ?? p.updatedAt ?? p.createdAt })),
   ];
 
   const board = useRef<HTMLDivElement>(null);
-  const columns = COLUMNS.map((col) => ({ ...col, cards: cards.filter(col.match) }));
+  const [creating, setCreating] = useState(false);
+  // В колонке — сначала новые (по последнему изменению).
+  const columns = COLUMNS.map((col) => ({ ...col, cards: cards.filter(col.match).sort((a, b) => +new Date(b.at) - +new Date(a.at)) }));
   const scrollTo = (key: string) =>
     board.current?.querySelector<HTMLElement>(`[data-col="${key}"]`)?.scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' });
 
   return (
     <div>
-      <h1 className="page-title">Пайплайн</h1>
+      <div className="mb-4 flex items-center justify-between gap-2">
+        <h1 className="page-title !mb-0">Пайплайн</h1>
+        <button className="btn btn-dark ml-auto" onClick={() => setCreating(true)}>➕ Создать видео</button>
+      </div>
+      <NewVideoSheet open={creating} onClose={() => setCreating(false)} />
 
       {/* Переключатель колонок (телефон/планшет): быстрый переход вместо долгого свайпа */}
       <div className="-mx-3 mb-3 flex gap-2 overflow-x-auto px-3 pb-1 lg:hidden">
@@ -86,7 +98,7 @@ export default function Pipeline() {
                   ) : (
                     <div className="mb-1 line-clamp-2 font-medium">{c.title}</div>
                   )}
-                  <div className="text-xs text-slate-400">{c.kind} · {c.status}</div>
+                  <div className="text-xs text-slate-400">{KIND_LABEL[c.kind]} · {fmtWhen(c.at)}</div>
                   {(col.key === 'found' || col.key === 'review' || (col.key === 'errors' && c.kind === 'source')) && (
                     <div className="mt-2 flex gap-1">
                       {col.key === 'found' && (
