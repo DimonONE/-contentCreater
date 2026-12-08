@@ -36,6 +36,12 @@ import type {
 
 const isMock = (): boolean => process.env.MOCK_PROVIDERS === 'true';
 
+/**
+ * REAL_PROCESSING=true — транскрипция (Whisper), перевод/моменты (LibreTranslate/эвристика)
+ * и озвучка (Piper) работают по-настоящему, даже если площадки на заглушках.
+ */
+const mockProcessing = (): boolean => isMock() && process.env.REAL_PROCESSING !== 'true';
+
 const realPlatforms = (): string[] =>
   (process.env.REAL_PLATFORMS ?? '')
     .split(',')
@@ -75,7 +81,7 @@ export function getDownloader(platform: string, url = ''): Downloader {
 }
 
 export function getSttProvider(): SttProvider {
-  if (isMock()) return new MockSttProvider();
+  if (mockProcessing()) return new MockSttProvider();
   // Бесплатно по умолчанию — локальный Whisper. ElevenLabs Scribe — опционально.
   return process.env.STT_PROVIDER === 'elevenlabs'
     ? new ElevenLabsSttProvider()
@@ -83,14 +89,14 @@ export function getSttProvider(): SttProvider {
 }
 
 export function getLlmProvider(): LlmProvider {
-  if (isMock()) return new MockLlmProvider();
+  if (mockProcessing()) return new MockLlmProvider();
   // Бесплатно по умолчанию — эвристика без внешних API.
   const p = process.env.LLM_PROVIDER ?? 'heuristic';
   return p === 'anthropic' || p === 'openai' ? new RealLlmProvider() : new HeuristicLlmProvider();
 }
 
 export function getDubProvider(): DubProvider {
-  if (isMock()) return new MockDubProvider();
+  if (mockProcessing()) return new MockDubProvider();
   // Бесплатно по умолчанию — локальный Piper (voiceover). ElevenLabs — опционально.
   return process.env.DUB_PROVIDER === 'elevenlabs'
     ? new ElevenLabsDubProvider()

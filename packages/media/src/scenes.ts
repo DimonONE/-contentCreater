@@ -6,7 +6,8 @@ import { spawn } from 'node:child_process';
 import type { SceneMarker } from '@content-move/shared';
 
 const FFMPEG = process.env.FFMPEG_PATH ?? 'ffmpeg';
-const MOCK = process.env.MOCK_PROVIDERS === 'true';
+// Синтетические маркеры — только без настоящей обработки медиа (как в ffmpeg.ts).
+const MOCK = (process.env.MOCK_MEDIA ?? process.env.MOCK_PROVIDERS) === 'true';
 
 export async function detectScenes(input: string, durationS: number): Promise<SceneMarker[]> {
   if (MOCK) {

@@ -66,7 +66,12 @@ export async function handleDub(ctx: WorkerContext): Promise<void> {
   // исходная дорожка + субтитры из транскрипта.
   if (variant.lang === origLang || variant.dubMode === DubMode.ORIGINAL) {
     await ctx.progress('subtitles-only', 40);
-    const subsKey = await buildSubtitlesFromTranscript(variant);
+    // Язык оригинала — пословно из транскрипта; другой язык — переведённые реплики
+    // (исходная дорожка + субтитры на языке версии).
+    const subsKey =
+      variant.lang === origLang
+        ? await buildSubtitlesFromTranscript(variant)
+        : await buildTranslatedSubtitles(variant, variant.lang as Language);
     await prisma.clipVariant.update({
       where: { id: variant.id },
       data: { dubAudioKey: keys.rawAudio(variant.clipId), subtitlesKey: subsKey, costUnits: 0 },
@@ -106,7 +111,7 @@ export async function handleDub(ctx: WorkerContext): Promise<void> {
     const { readFile } = await import('node:fs/promises');
     const audioKey = keys.dubAudio(variant.clipId, variant.lang);
     await uploadBuffer(audioKey, await readFile(outAudio), 'audio/wav');
-    const subsKey = await buildSubtitlesFromTranscript(variant);
+    const subsKey = await buildTranslatedSubtitles(variant, lang);
     await addElevenlabsBudget(costUnits, month());
     await prisma.clipVariant.update({
       where: { id: variant.id },
@@ -159,6 +164,43 @@ async function buildSubtitlesFromTranscript(variant: {
     .flatMap((s) => s.words)
     .filter((w) => w.endMs > variant.clip.startMs && w.startMs < variant.clip.endMs);
   const ass = buildAss(words, { fontSize: 72 }, variant.clip.startMs);
+  const key = keys.subtitles(variant.clipId, variant.lang);
+  await uploadBuffer(key, Buffer.from(ass, 'utf8'), 'text/plain');
+  return key;
+}
+
+type VariantWithTranscript = {
+  id: string;
+  clipId: string;
+  lang: string;
+  clip: { startMs: number; endMs: number; source: { transcript: { segments: unknown } | null } };
+};
+
+/**
+ * Субтитры на языке версии: каждая реплика оригинала в границах клипа переводится
+ * (LibreTranslate), слова перевода равномерно раскладываются по времени реплики —
+ * так переводные субтитры идут синхронно с речью в кадре и в том же стиле.
+ */
+async function buildTranslatedSubtitles(variant: VariantWithTranscript, lang: Language): Promise<string> {
+  const t = variant.clip.source.transcript?.segments as
+    | { segments: { startMs: number; endMs: number; text: string }[] }
+    | undefined;
+  const { startMs, endMs } = variant.clip;
+  // Только реплики, которые хотя бы наполовину внутри клипа — обрывки на краях не втискиваем.
+  const segments = (t?.segments ?? []).filter((s) => {
+    const overlap = Math.min(s.endMs, endMs) - Math.max(s.startMs, startMs);
+    return s.text.trim() && overlap > 0 && overlap >= (s.endMs - s.startMs) / 2;
+  });
+  const llm = getLlmProvider();
+  const words: { text: string; startMs: number; endMs: number }[] = [];
+  for (const s of segments) {
+    const from = Math.max(s.startMs, startMs);
+    const to = Math.min(s.endMs, endMs);
+    const translated = (await llm.translate(s.text, lang)).split(/\s+/).filter(Boolean);
+    const step = (to - from) / Math.max(1, translated.length);
+    translated.forEach((w, i) => words.push({ text: w, startMs: Math.round(from + i * step), endMs: Math.round(from + (i + 1) * step) }));
+  }
+  const ass = buildAss(words, { fontSize: 72 }, startMs);
   const key = keys.subtitles(variant.clipId, variant.lang);
   await uploadBuffer(key, Buffer.from(ass, 'utf8'), 'text/plain');
   return key;

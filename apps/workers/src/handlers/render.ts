@@ -14,10 +14,23 @@ import {
   MusicMix,
   pickMusicTrack,
   WorkerError,
+  type Language,
 } from '@content-move/shared';
 import { downloadFile, keys, render, uploadFile } from '@content-move/media';
+import { getLlmProvider } from '@content-move/providers';
 import { publisher } from '../runtime.js';
 import { logger } from '../logger.js';
+
+/**
+ * Хук на языке версии: оператор пишет его на одном языке (обычно языке оригинала),
+ * для другой языковой версии — перевод (LibreTranslate). Пустой хук — без надписи.
+ */
+async function hookForVariant(hook: string, lang: string): Promise<string | undefined> {
+  if (!hook.trim()) return undefined;
+  const hookLang = /[а-яё]/i.test(hook) ? 'ru' : 'en';
+  if (hookLang === lang) return hook;
+  return (await getLlmProvider().translate(hook, lang as Language).catch(() => hook)) || hook;
+}
 
 export async function handleRender(ctx: WorkerContext): Promise<void> {
   const variant = await prisma.clipVariant.findUnique({
@@ -61,7 +74,7 @@ export async function handleRender(ctx: WorkerContext): Promise<void> {
     rawVideo,
     dubAudio,
     subtitlesPath: withSubtitles ? subs : undefined,
-    hookText: settings.clipping.hookText ? variant.clip.hookText : undefined,
+    hookText: settings.clipping.hookText ? await hookForVariant(variant.clip.hookText, variant.lang) : undefined,
     logoPath: settings.clipping.logoKey,
     outFinal,
     outThumbnail: outThumb,
