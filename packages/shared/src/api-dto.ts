@@ -183,7 +183,11 @@ export const patchPublicationDto = z.object({
 export const tiktokPostDto = z
   .object({
     caption: z.string().max(2200),
-    privacyLevel: z.string().min(1, "Выберите, кто может смотреть видео"),
+    /** direct — сразу в профиль; inbox — во входящие TikTok, музыку и видимость выбирают там (мемы) */
+    mode: z.enum(['direct', 'inbox']).default('direct'),
+    /** Мемы: TikTok сам добавит рекомендованную музыку */
+    autoMusic: z.boolean().default(true),
+    privacyLevel: z.string(),
     allowComment: z.boolean(),
     allowDuet: z.boolean(),
     allowStitch: z.boolean(),
@@ -193,6 +197,7 @@ export const tiktokPostDto = z
     /** null — опубликовать сейчас; ISO — в это время */
     publishAt: z.string().datetime().nullable(),
   })
+  .refine((v) => v.mode === 'inbox' || v.privacyLevel, { message: 'Выберите, кто может смотреть публикацию' })
   .refine((v) => !v.disclose || v.brandOrganic || v.brandedContent, {
     message: 'Укажите, что продвигает контент: ваш бренд, сторонний бренд или оба',
   })
@@ -202,6 +207,8 @@ export const tiktokPostDto = z
 export type TiktokPostDto = z.infer<typeof tiktokPostDto>;
 
 export interface TiktokPostSettings {
+  mode?: 'direct' | 'inbox';
+  autoMusic?: boolean;
   privacyLevel: string;
   allowComment: boolean;
   allowDuet: boolean;

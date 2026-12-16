@@ -104,6 +104,12 @@ enum JobStatus {
   FAILED
 }
 
+enum MemeStatus {
+  GENERATING
+  READY
+  FAILED
+}
+
 // ─── Таблицы ──────────────────────────────────────────────────────────────
 model User {
   id           String   @id @default(uuid())
@@ -314,9 +320,37 @@ model ClipVariant {
   @@map("clip_variants")
 }
 
+/// Мем: сгенерированные картинки + наложенный текст → один JPEG для фото-поста TikTok.
+model Meme {
+  id           String     @id @default(uuid())
+  lang         String // ru | en
+  topic        String?
+  /// caption — текст на белом над картинкой; classic — белый текст сверху/снизу; duo — две картинки
+  layout       String
+  /// [{ prompt, text, bottomText?, imageKey? }]
+  panels       Json
+  caption      String     @default("")
+  hashtags     String[]
+  imageKey     String?    @map("image_key")
+  /// Кто сгенерировал картинку: cloudflare | pollinations
+  provider     String?
+  status       MemeStatus @default(GENERATING)
+  errorCode    String?    @map("error_code")
+  errorMessage String?    @map("error_message")
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+
+  publications Publication[]
+
+  @@index([createdAt])
+  @@map("memes")
+}
+
 model Publication {
   id               String            @id @default(uuid())
-  clipVariantId    String            @map("clip_variant_id")
+  /// Ролик или мем (фото-пост) — заполнено ровно одно из двух
+  clipVariantId    String?           @map("clip_variant_id")
+  memeId           String?           @map("meme_id")
   platformAccountId String           @map("platform_account_id")
   scheduledAt      DateTime?         @map("scheduled_at")
   status           PublicationStatus @default(DRAFT)
@@ -337,10 +371,12 @@ model Publication {
   createdAt        DateTime          @default(now()) @map("created_at")
   updatedAt        DateTime          @updatedAt @map("updated_at")
 
-  variant ClipVariant     @relation(fields: [clipVariantId], references: [id], onDelete: Cascade)
+  variant ClipVariant?    @relation(fields: [clipVariantId], references: [id], onDelete: Cascade)
+  meme    Meme?           @relation(fields: [memeId], references: [id], onDelete: Cascade)
   account PlatformAccount @relation(fields: [platformAccountId], references: [id])
 
   @@unique([clipVariantId, platformAccountId])
+  @@unique([memeId, platformAccountId])
   @@index([status, scheduledAt])
   @@map("publications")
 }

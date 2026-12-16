@@ -38,6 +38,7 @@ function PublicationBody({ id, onClose }: { id: string; onClose: () => void }) {
     refetchInterval: (q) => (['QUEUED', 'UPLOADING', 'PROCESSING'].includes(q.state.data?.status) ? 3000 : false),
   });
   const video = useMediaUrl(pub?.variant?.finalKey);
+  const image = useMediaUrl(pub?.meme?.imageKey);
   const [when, setWhen] = useState('');
   const [texts, setTexts] = useState<{ title: string; description: string; hashtags: string } | null>(null);
   const [tiktokOpen, setTiktokOpen] = useState(false);
@@ -82,12 +83,13 @@ function PublicationBody({ id, onClose }: { id: string; onClose: () => void }) {
     <div className="flex flex-col gap-4">
       {/* Шапка: что, куда, статус */}
       <div className="flex gap-3">
+        {image && <img src={image} alt="" className="aspect-[3/4] w-24 shrink-0 rounded object-cover" />}
         {video && <video src={video} className="aspect-[9/16] w-24 shrink-0 rounded bg-black object-cover" controls preload="metadata" playsInline />}
         <div className="min-w-0 flex-1">
           <div className="font-semibold">{pub.title || pub.variant?.clip?.title}</div>
           <div className="mt-0.5 text-sm text-slate-500">
             {PLATFORM_ICON[pub.account?.platform]} {platform} · {pub.account?.displayName}
-            {pub.account?.handle && ` (@${pub.account.handle})`} · {pub.variant?.lang?.toUpperCase()}
+            {pub.account?.handle && ` (@${pub.account.handle})`} · {(pub.variant?.lang ?? pub.meme?.lang)?.toUpperCase()}
           </div>
           <div className="mt-2 flex gap-1">
             <StatusBadge status={pub.status} />
@@ -105,7 +107,11 @@ function PublicationBody({ id, onClose }: { id: string; onClose: () => void }) {
 
       {/* Результат: ссылка на пост */}
       {pub.status === 'PUBLISHED' && !pub.mock &&
-        (pub.externalUrl ? (
+        (pub.platformSettings?.mode === 'inbox' ? (
+          <div className="rounded-md bg-slate-50 p-3 text-sm text-slate-600">
+            Отправлено <b>во входящие TikTok</b>. Откройте уведомление в приложении, выберите музыку и опубликуйте.
+          </div>
+        ) : pub.externalUrl ? (
           <a className="btn btn-dark w-full" href={pub.externalUrl} target="_blank" rel="noreferrer">
             {PLATFORM_ICON[pub.account?.platform]} Открыть пост в {platform} ↗
           </a>
@@ -145,10 +151,10 @@ function PublicationBody({ id, onClose }: { id: string; onClose: () => void }) {
         <Row k="Приватность">{pub.privacy === 'PUBLIC' ? 'публично' : 'приватно'}{pub.account?.auditMode === 'PRIVATE_ONLY' ? ' (аккаунт до аудита — только приватно)' : ''}</Row>
         <Row k="Попыток">{pub.attempt}</Row>
         {pub.externalPostId && <Row k="ID у платформы"><span className="font-mono text-xs">{pub.externalPostId}</span></Row>}
-        <Row k="Клип">{pub.variant?.clip?.title}{pub.variant?.clip?.montageTargetS ? ' (эдит)' : ''}</Row>
+        {pub.variant && <><Row k="Клип">{pub.variant?.clip?.title}{pub.variant?.clip?.montageTargetS ? ' (эдит)' : ''}</Row>
         <Row k="Источник">
           <Link className="text-blue-600 underline" to={`/sources/${pub.variant.clip.source.id}`} onClick={onClose}>{pub.variant.clip.source.title}</Link>
-        </Row>
+        </Row></>}
       </div>
 
       {stats && Object.keys(stats).length > 0 && (

@@ -10,6 +10,7 @@ import {
   PublicationStatus,
   Queue,
   rightsConfirmed,
+  type RightsStatus,
   tiktokPostDto,
   type TiktokPostSettings,
 } from '@content-move/shared';
@@ -37,13 +38,19 @@ function needsTiktokConsent(p: { platformSettings: unknown; account: { platform:
 const LICENSE_REQUIRED = 'Нужна лицензия на источник — публикация заблокирована, пока права не подтверждены';
 
 /** Публикация только с подтверждёнными правами источника (ТЗ 2). */
-async function assertLicensed(clipVariantId: string): Promise<void> {
+async function assertLicensed(clipVariantId: string | null): Promise<void> {
+  if (!clipVariantId) return; // мем — собственный контент
   const v = await prisma.clipVariant.findUnique({
     where: { id: clipVariantId },
     select: { clip: { select: { source: { select: { rightsStatus: true } } } } },
   });
   if (!v) throw new NotFoundException('Вариант клипа не найден');
   if (!rightsConfirmed(v.clip.source.rightsStatus)) throw new ForbiddenException(LICENSE_REQUIRED);
+}
+
+/** Мем — собственный контент; ролик — по правам источника. */
+function isLicensed(p: { memeId: string | null; variant: { clip: { source: { rightsStatus: RightsStatus } } } | null }): boolean {
+  return Boolean(p.memeId) || Boolean(p.variant && rightsConfirmed(p.variant.clip.source.rightsStatus));
 }
 
 @Controller('publications')
@@ -63,6 +70,7 @@ export class PublicationsController {
       },
       include: {
         account: { select: { id: true, platform: true, language: true, displayName: true, handle: true } },
+        meme: { select: { id: true, imageKey: true } },
         variant: { include: { clip: { select: { id: true, title: true, source: { select: { rightsStatus: true } } } } } },
       },
       orderBy: { scheduledAt: 'asc' },
@@ -159,6 +167,7 @@ export class PublicationsController {
       where: { id },
       include: {
         account: { select: { id: true, platform: true, language: true, displayName: true, handle: true, status: true, auditMode: true } },
+        meme: { select: { id: true, imageKey: true, lang: true } },
         variant: {
           include: {
             clip: { select: { id: true, title: true, montageTargetS: true, source: { select: { id: true, title: true, rightsStatus: true, url: true } } } },
@@ -176,7 +185,7 @@ export class PublicationsController {
       ...pub,
       ...mockView(pub),
       jobs,
-      licensed: rightsConfirmed(pub.variant.clip.source.rightsStatus),
+      licensed: isLicensed(pub),
       needsTiktokConsent: needsTiktokConsent(pub),
     };
   }
@@ -198,10 +207,13 @@ export class PublicationsController {
     return {
       creator,
       account: { displayName: pub.account.displayName, handle: pub.account.handle },
-      videoKey: pub.variant.finalKey,
-      durationS: Math.round((pub.variant.clip.endMs - pub.variant.clip.startMs) / 1000),
+      videoKey: pub.variant?.finalKey ?? null,
+      imageKey: pub.meme?.imageKey ?? null,
+      /** Отправка во входящие TikTok — нужен scope video.upload */
+      canInbox: Boolean(pub.meme) && pub.account.scopes.includes('video.upload'),
+      durationS: pub.variant ? Math.round((pub.variant.clip.endMs - pub.variant.clip.startMs) / 1000) : 0,
       caption: pub.description?.trim() || `${pub.title} ${pub.hashtags.join(' ')}`.trim(),
-      licensed: rightsConfirmed(pub.variant.clip.source.rightsStatus),
+      licensed: isLicensed(pub),
       settings: pub.platformSettings,
       suggestedAt: pub.scheduledAt,
     };
@@ -212,19 +224,24 @@ export class PublicationsController {
   async tiktokPost(@Param('id') id: string, @Body() body: unknown) {
     const dto = parseOrThrow(tiktokPostDto, body);
     const pub = await this.tiktokPub(id);
-    if (!rightsConfirmed(pub.variant.clip.source.rightsStatus)) throw new ForbiddenException(LICENSE_REQUIRED);
+    if (!isLicensed(pub)) throw new ForbiddenException(LICENSE_REQUIRED);
     if (['QUEUED', 'UPLOADING', 'PROCESSING', 'PUBLISHED'].includes(pub.status)) {
       throw new BadRequestException('Публикация уже отправлена');
     }
+    const inbox = dto.mode === 'inbox';
+    if (inbox && !(pub.memeId && pub.account.scopes.includes('video.upload'))) {
+      throw new BadRequestException('Для отправки во входящие TikTok нужен scope video.upload — включите его в приложении TikTok и переподключите аккаунт');
+    }
+    if (pub.meme && pub.meme.status !== 'READY') throw new BadRequestException('Мем ещё не готов');
     // Повторная проверка по свежему creator_info — UI мог устареть.
     const creator = await tiktokCreatorInfo(decryptToken(pub.account.accessTokenEnc ?? '')).catch((e: Error) => {
       throw new BadRequestException(`TikTok сейчас не даёт публиковать — попробуйте позже. ${e.message}`);
     });
-    if (!creator.privacyLevelOptions.includes(dto.privacyLevel)) throw new BadRequestException('Эта видимость недоступна для аккаунта');
+    if (!inbox && !creator.privacyLevelOptions.includes(dto.privacyLevel)) throw new BadRequestException('Эта видимость недоступна для аккаунта');
     if ((dto.allowComment && creator.commentDisabled) || (dto.allowDuet && creator.duetDisabled) || (dto.allowStitch && creator.stitchDisabled)) {
       throw new BadRequestException('Это взаимодействие отключено в настройках аккаунта TikTok');
     }
-    const durationS = (pub.variant.clip.endMs - pub.variant.clip.startMs) / 1000;
+    const durationS = pub.variant ? (pub.variant.clip.endMs - pub.variant.clip.startMs) / 1000 : 0;
     if (durationS > creator.maxVideoPostDurationSec) {
       throw new BadRequestException(`Ролик длиннее, чем разрешено аккаунту (${creator.maxVideoPostDurationSec} с)`);
     }
@@ -232,6 +249,8 @@ export class PublicationsController {
     if (when && when.getTime() < Date.now() - 60_000) throw new BadRequestException('Время уже прошло — выберите новое');
 
     const settings: TiktokPostSettings = {
+      mode: dto.mode,
+      autoMusic: dto.autoMusic,
       privacyLevel: dto.privacyLevel,
       allowComment: dto.allowComment,
       allowDuet: dto.allowDuet,
@@ -245,7 +264,7 @@ export class PublicationsController {
       data: {
         platformSettings: settings as object,
         description: dto.caption,
-        privacy: dto.privacyLevel === 'SELF_ONLY' ? 'PRIVATE' : 'PUBLIC',
+        privacy: inbox || dto.privacyLevel === 'SELF_ONLY' ? 'PRIVATE' : 'PUBLIC',
         status: when ? PublicationStatus.SCHEDULED : PublicationStatus.QUEUED,
         scheduledAt: when ?? new Date(),
         errorCode: null,
@@ -259,7 +278,7 @@ export class PublicationsController {
   private async tiktokPub(id: string) {
     const pub = await prisma.publication.findUnique({
       where: { id },
-      include: { account: true, variant: { include: { clip: { include: { source: true } } } } },
+      include: { account: true, meme: true, variant: { include: { clip: { include: { source: true } } } } },
     });
     if (!pub) throw new NotFoundException();
     if (pub.account.platform !== Platform.TIKTOK) throw new BadRequestException('Это не публикация TikTok');

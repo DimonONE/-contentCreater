@@ -15,6 +15,7 @@ import { MediaController } from './modules/media.controller.js';
 import { AllowedChannelsController } from './modules/allowed-channels.controller.js';
 import { MusicController } from './modules/music.controller.js';
 import { VideosController } from './modules/videos.controller.js';
+import { MemesController } from './modules/memes.controller.js';
 import { EventsGateway } from './events.gateway.js';
 
 @Module({
@@ -33,6 +34,7 @@ import { EventsGateway } from './events.gateway.js';
     AllowedChannelsController,
     MusicController,
     VideosController,
+    MemesController,
   ],
   providers: [EventsGateway, { provide: APP_GUARD, useClass: AuthGuard }],
 })

@@ -123,6 +123,8 @@ export interface PublishInput {
   accountExternalId: string;
   accessToken: string;
   videoPath: string;
+  /** Фото-пост (мем): публичные https-ссылки на JPEG; videoPath тогда не используется */
+  imageUrls?: string[];
   title: string;
   description: string;
   hashtags: string[];
@@ -131,6 +133,8 @@ export interface PublishInput {
   publishAt?: Date | null;
   /** TikTok Direct Post: выбор пользователя на экране публикации (обязателен для TikTok) */
   tiktok?: {
+    mode?: 'direct' | 'inbox';
+    autoMusic?: boolean;
     privacyLevel: string;
     allowComment: boolean;
     allowDuet: boolean;

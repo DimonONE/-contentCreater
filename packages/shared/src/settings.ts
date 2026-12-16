@@ -113,12 +113,32 @@ export const systemSettingsSchema = z.object({
     .default({ download: 2, analyze: 2, render: 1, dub: 3, publish: 2 }),
 });
 
+/** Ежедневная пачка мемов; dailyCount 0 — выключено. */
+export const memesSettingsSchema = z.object({
+  dailyCount: z.number().int().min(0).max(6).default(6),
+  lang: z.enum(['ru', 'en']).default('ru'),
+  time: timeWindow.default('08:00'),
+  timezone: z
+    .string()
+    .refine((tz) => {
+      try {
+        new Intl.DateTimeFormat('en', { timeZone: tz });
+        return true;
+      } catch {
+        return false;
+      }
+    }, 'Неизвестный часовой пояс')
+    .default('Europe/Prague'),
+});
+export type MemesSettings = z.infer<typeof memesSettingsSchema>;
+
 export const settingsSchema = z.object({
   publishing: publishingSettingsSchema.default({}),
   clipping: clippingSettingsSchema.default({}),
   music: musicSettingsSchema.default({}),
   dubbing: dubbingSettingsSchema.default({}),
   discovery: discoverySettingsSchema.default({}),
+  memes: memesSettingsSchema.default({}),
   automation: automationSettingsSchema.default({}),
   system: systemSettingsSchema.default({}),
   // Блокировка обработки без подтверждённых прав — всегда, не отключается (ТЗ 10.2).

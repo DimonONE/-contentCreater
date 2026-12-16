@@ -82,7 +82,7 @@ export async function autoplanReadyVariants(now = new Date()): Promise<number> {
         sourceId: variant.clip.sourceVideoId,
         existing: existing.map((p) => ({
           scheduledAt: p.scheduledAt ?? now,
-          sourceId: p.variant.clip.sourceVideoId,
+          sourceId: p.variant?.clip.sourceVideoId ?? `meme:${p.memeId}`,
         })),
       });
 

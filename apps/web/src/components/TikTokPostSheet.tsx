@@ -33,6 +33,9 @@ function TikTokPostBody({ id, onClose }: { id: string; onClose: () => void }) {
   // Свежий creator_info при каждом открытии (staleTime 0).
   const { data, error, isLoading } = useQuery({ queryKey: ['tiktok-screen', id], queryFn: () => api.get<any>(`/publications/${id}/tiktok`), staleTime: 0, retry: false });
   const video = useMediaUrl(data?.videoKey);
+  const image = useMediaUrl(data?.imageKey);
+  const photo = Boolean(data?.imageKey);
+  const [autoMusic, setAutoMusic] = useState(true);
 
   const [caption, setCaption] = useState<string | null>(null);
   const [privacy, setPrivacy] = useState('');
@@ -42,11 +45,13 @@ function TikTokPostBody({ id, onClose }: { id: string; onClose: () => void }) {
   const [branded, setBranded] = useState(false);
   const [when, setWhen] = useState<'now' | 'later'>('now');
   const [at, setAt] = useState('');
-  const [done, setDone] = useState<null | { scheduled: boolean }>(null);
+  const [done, setDone] = useState<null | { scheduled: boolean; inbox: boolean }>(null);
 
   const post = useMutation({
-    mutationFn: () =>
+    mutationFn: (mode: 'direct' | 'inbox') =>
       api.post<{ ok: boolean; scheduled: boolean }>(`/publications/${id}/tiktok`, {
+        mode,
+        autoMusic,
         caption: caption ?? data.caption,
         privacyLevel: privacy,
         allowComment: allow.comment,
@@ -55,10 +60,10 @@ function TikTokPostBody({ id, onClose }: { id: string; onClose: () => void }) {
         disclose,
         brandOrganic: disclose && brandOrganic,
         brandedContent: disclose && branded,
-        publishAt: when === 'later' && at ? new Date(at).toISOString() : null,
+        publishAt: mode === 'direct' && when === 'later' && at ? new Date(at).toISOString() : null,
       }),
-    onSuccess: (r) => {
-      setDone({ scheduled: r.scheduled });
+    onSuccess: (r, mode) => {
+      setDone({ scheduled: r.scheduled, inbox: mode === 'inbox' });
       qc.invalidateQueries();
     },
   });
@@ -83,10 +88,14 @@ function TikTokPostBody({ id, onClose }: { id: string; onClose: () => void }) {
           {done.scheduled ? (
             <>✅ Публикация запланирована и уйдёт в TikTok в выбранное время.</>
           ) : (
-            <>✅ Видео отправлено в TikTok.</>
+            <>✅ Отправлено в TikTok.</>
           )}
           <div className="mt-1">
-            После публикации TikTok обрабатывает видео — <b>может пройти несколько минут</b>, прежде чем оно появится в профиле.
+            {done.inbox ? (
+              <>Через пару минут придёт уведомление в приложении TikTok: откройте его, выберите музыку и опубликуйте. </>
+            ) : (
+              <>TikTok обрабатывает публикацию — <b>может пройти несколько минут</b>, прежде чем она появится в профиле. </>
+            )}
             Статус обновится в карточке публикации.
           </div>
           <div className="mt-1 text-xs text-emerald-700">It may take a few minutes for your content to process and be visible on your profile.</div>
@@ -97,7 +106,7 @@ function TikTokPostBody({ id, onClose }: { id: string; onClose: () => void }) {
   }
 
   const c = data.creator;
-  const tooLong = data.durationS > c.maxVideoPostDurationSec;
+  const tooLong = !photo && data.durationS > c.maxVideoPostDurationSec;
   const discloseIncomplete = disclose && !brandOrganic && !branded;
   const brandedPrivate = disclose && branded && privacy === 'SELF_ONLY';
   const canPost = data.licensed && !tooLong && Boolean(privacy) && !discloseIncomplete && !brandedPrivate && (when === 'now' || Boolean(at));
@@ -118,6 +127,7 @@ function TikTokPostBody({ id, onClose }: { id: string; onClose: () => void }) {
 
       {/* Превью */}
       {video && <video src={video} controls playsInline preload="metadata" className="mx-auto aspect-[9/16] max-h-[45vh] rounded bg-black" />}
+      {image && <img src={image} alt="" className="mx-auto max-h-[45vh] rounded border border-slate-200" />}
       {tooLong && (
         <div className="rounded-md bg-red-50 p-3 text-red-700">
           Ролик {data.durationS} с — длиннее, чем разрешено этому аккаунту ({c.maxVideoPostDurationSec} с). Сократите клип.
@@ -133,7 +143,7 @@ function TikTokPostBody({ id, onClose }: { id: string; onClose: () => void }) {
 
       {/* Видимость — вручную, без значения по умолчанию */}
       <label>
-        <span className="text-slate-500">Кто может смотреть (Who can view this video)</span>
+        <span className="text-slate-500">Кто может смотреть (Who can view this post)</span>
         <select className="input mt-1" value={privacy} onChange={(e) => setPrivacy(e.target.value)}>
           <option value="" disabled>— выберите —</option>
           {c.privacyLevelOptions.map((p: string) => {
@@ -156,7 +166,7 @@ function TikTokPostBody({ id, onClose }: { id: string; onClose: () => void }) {
             ['duet', 'Дуэт (Duet)', c.duetDisabled],
             ['stitch', 'Стежок (Stitch)', c.stitchDisabled],
           ] as const
-        ).map(([k, text, off]) => (
+        ).filter(([k]) => !photo || k === 'comment').map(([k, text, off]) => (
           <label key={k} className={`flex min-h-[40px] items-center gap-3 ${off ? 'text-slate-400' : ''}`}>
             <input
               type="checkbox"
@@ -170,6 +180,13 @@ function TikTokPostBody({ id, onClose }: { id: string; onClose: () => void }) {
           </label>
         ))}
       </fieldset>
+
+      {photo && (
+        <label className="flex min-h-[40px] items-center gap-3">
+          <input type="checkbox" className="h-5 w-5" checked={autoMusic} onChange={(e) => setAutoMusic(e.target.checked)} />
+          Добавить рекомендованную музыку TikTok
+        </label>
+      )}
 
       {/* Раскрытие рекламного контента */}
       <div className="rounded-md border border-slate-200 p-3">
@@ -259,11 +276,16 @@ function TikTokPostBody({ id, onClose }: { id: string; onClose: () => void }) {
         className="btn btn-dark w-full"
         disabled={!canPost || post.isPending}
         title={discloseIncomplete ? 'You need to indicate if your content promotes yourself, a third party, or both.' : undefined}
-        onClick={() => post.mutate()}
+        onClick={() => post.mutate('direct')}
       >
         {post.isPending ? 'Отправляю…' : when === 'now' ? '🎵 Опубликовать (Post)' : '🗓 Запланировать (Schedule)'}
       </button>
-      {!privacy && <p className="-mt-2 text-center text-xs text-slate-500">Выберите, кто может смотреть видео</p>}
+      {!privacy && <p className="-mt-2 text-center text-xs text-slate-500">Выберите, кто может смотреть публикацию</p>}
+      {data.canInbox && (
+        <button className="btn btn-ghost w-full" disabled={post.isPending} onClick={() => post.mutate('inbox')}>
+          Отправить во входящие TikTok — музыку выберу сам
+        </button>
+      )}
     </div>
   );
 }

@@ -10,3 +10,8 @@
 http://{$PUBLIC_IP} {
 	redir https://{$PUBLIC_DOMAIN}{uri} permanent
 }
+
+# Адрес по IP через sslip.io → основной домен.
+http://*.sslip.io {
+	redir https://{$PUBLIC_DOMAIN}{uri} permanent
+}

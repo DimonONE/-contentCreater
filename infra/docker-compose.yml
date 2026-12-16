@@ -1,4 +1,6 @@
 # Dev-окружение Content Move. Поднимает хранилища и все сервисы.
+# Конвейер видео (поиск, загрузка, нарезка, озвучка) — профиль video: COMPOSE_PROFILES=https,video в .env.
+# Без него работают панель, мемы и публикация.
 # Запуск: docker compose -f infra/docker-compose.yml up -d
 name: content-move
 
@@ -29,6 +31,16 @@ x-node-env: &node-env
   LIBRETRANSLATE_URL: ${LIBRETRANSLATE_URL:-}
   PIPER_CMD: /opt/piper/piper
   PIPER_VOICE_RU: /opt/piper-voices/ru.onnx
+  PIPER_VOICE_EN: /opt/piper-voices/en.onnx
+  # Настоящая обработка (Whisper, LibreTranslate, Piper) при заглушках площадок
+  REAL_PROCESSING: ${REAL_PROCESSING:-false}
+  WHISPER_MODEL: ${WHISPER_MODEL:-base}
+  WHISPER_MODEL_DIR: /opt/whisper-models
+  # Мемы: бесплатный Cloudflare Workers AI; без ключа — Pollinations (с логотипом на картинке)
+  CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
+  CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
+  MEME_IMAGE_MODEL: ${MEME_IMAGE_MODEL:-}
+  MEME_TEXT_MODEL: ${MEME_TEXT_MODEL:-}
   YOUTUBE_API_KEY: ${YOUTUBE_API_KEY:-}
   ENCRYPTION_KEY: ${ENCRYPTION_KEY:-0000000000000000000000000000000000000000000000000000000000000000}
   JWT_SECRET: ${JWT_SECRET:-dev-secret}
@@ -49,6 +61,7 @@ x-node-env: &node-env
 services:
   postgres:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: contentmove
       POSTGRES_PASSWORD: contentmove
@@ -62,6 +75,7 @@ services:
 
   redis:
     image: redis:7-alpine
+    restart: unless-stopped
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -70,6 +84,7 @@ services:
 
   rabbitmq:
     image: rabbitmq:3.13-management-alpine
+    restart: unless-stopped
     environment:
       RABBITMQ_DEFAULT_USER: contentmove
       RABBITMQ_DEFAULT_PASS: contentmove
@@ -84,6 +99,7 @@ services:
 
   # Бесплатный self-hosted перевод (EN→RU) для voiceover. Первый старт качает модели.
   libretranslate:
+    profiles: ["video"]
     image: libretranslate/libretranslate:latest
     environment:
       LT_LOAD_ONLY: "en,ru"
@@ -96,7 +112,8 @@ services:
       start_period: 240s
 
   migrate:
-    build: { context: .., dockerfile: infra/Dockerfile.node }
+    image: content-move-node:app
+    build: { context: .., dockerfile: infra/Dockerfile.node, target: app }
     environment: *node-env
     depends_on:
       postgres: { condition: service_healthy }
@@ -104,8 +121,9 @@ services:
     working_dir: /app
 
   api:
-    build: { context: .., dockerfile: infra/Dockerfile.node }
-    environment: { <<: *node-env, PORT: "4000", WEB_ORIGIN: "http://13.53.174.214" }
+    image: content-move-node:app
+    build: { context: .., dockerfile: infra/Dockerfile.node, target: app }
+    environment: { <<: *node-env, PORT: "4000", WEB_ORIGIN: "${PUBLIC_BASE_URL:-http://localhost}" }
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -115,13 +133,15 @@ services:
     volumes: ["s3mock:/s3mock"]
 
   web:
+    restart: unless-stopped
     build: { context: .., dockerfile: infra/Dockerfile.web }
     depends_on: [api]
     # С профилем https порт 80 занимает Caddy — тогда WEB_PORT_BIND=127.0.0.1:8080 (только локально).
     ports: ["${WEB_PORT_BIND:-80}:80"]
 
   scheduler:
-    build: { context: .., dockerfile: infra/Dockerfile.node }
+    image: content-move-node:app
+    build: { context: .., dockerfile: infra/Dockerfile.node, target: app }
     environment: *node-env
     depends_on:
       postgres: { condition: service_healthy }
@@ -132,7 +152,9 @@ services:
     volumes: ["s3mock:/s3mock"]
 
   worker-discovery:
-    build: { context: .., dockerfile: infra/Dockerfile.node }
+    profiles: ["video"]
+    image: content-move-node:app
+    build: { context: .., dockerfile: infra/Dockerfile.node, target: app }
     environment: { <<: *node-env, WORKER_TYPE: discovery }
     depends_on:
       postgres: { condition: service_healthy }
@@ -143,7 +165,9 @@ services:
     volumes: ["s3mock:/s3mock"]
 
   worker-download:
-    build: { context: .., dockerfile: infra/Dockerfile.node }
+    profiles: ["video"]
+    image: content-move-node:app
+    build: { context: .., dockerfile: infra/Dockerfile.node, target: app }
     environment: { <<: *node-env, WORKER_TYPE: download }
     depends_on:
       postgres: { condition: service_healthy }
@@ -154,7 +178,9 @@ services:
     volumes: ["s3mock:/s3mock"]
 
   worker-analyze:
-    build: { context: .., dockerfile: infra/Dockerfile.node }
+    profiles: ["video"]
+    image: content-move-node:ai
+    build: { context: .., dockerfile: infra/Dockerfile.node, target: ai }
     environment: { <<: *node-env, WORKER_TYPE: analyze }
     depends_on:
       postgres: { condition: service_healthy }
@@ -165,7 +191,9 @@ services:
     volumes: ["s3mock:/s3mock"]
 
   worker-render:
-    build: { context: .., dockerfile: infra/Dockerfile.node }
+    profiles: ["video"]
+    image: content-move-node:app
+    build: { context: .., dockerfile: infra/Dockerfile.node, target: app }
     environment: { <<: *node-env, WORKER_TYPE: render }
     depends_on:
       postgres: { condition: service_healthy }
@@ -177,7 +205,9 @@ services:
     volumes: ["s3mock:/s3mock"]
 
   worker-dub:
-    build: { context: .., dockerfile: infra/Dockerfile.node }
+    profiles: ["video"]
+    image: content-move-node:ai
+    build: { context: .., dockerfile: infra/Dockerfile.node, target: ai }
     environment: { <<: *node-env, WORKER_TYPE: dub }
     depends_on:
       postgres: { condition: service_healthy }
@@ -187,8 +217,21 @@ services:
     command: node apps/workers/dist/main.js
     volumes: ["s3mock:/s3mock"]
 
+  worker-meme:
+    image: content-move-node:app
+    build: { context: .., dockerfile: infra/Dockerfile.node, target: app }
+    environment: { <<: *node-env, WORKER_TYPE: meme }
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    restart: unless-stopped
+    command: node apps/workers/dist/main.js
+    volumes: ["s3mock:/s3mock"]
+
   worker-publish:
-    build: { context: .., dockerfile: infra/Dockerfile.node }
+    image: content-move-node:app
+    build: { context: .., dockerfile: infra/Dockerfile.node, target: app }
     environment: { <<: *node-env, WORKER_TYPE: publish }
     depends_on:
       postgres: { condition: service_healthy }
@@ -211,6 +254,19 @@ services:
     volumes:
       - ./Caddyfile.public:/etc/caddy/Caddyfile:ro
       - caddydata:/data
+    restart: unless-stopped
+
+  # Постоянный адрес: держит DNS-запись DuckDNS на текущем IP сервера (после остановки EC2
+  # IP меняется). COMPOSE_PROFILES=https,duckdns + DUCKDNS_SUBDOMAIN, DUCKDNS_TOKEN в .env.
+  duckdns:
+    image: caddy:2-alpine
+    profiles: ["duckdns"]
+    command: ["sh", "/duckdns.sh"]
+    environment:
+      DUCKDNS_SUBDOMAIN: ${DUCKDNS_SUBDOMAIN:-}
+      DUCKDNS_TOKEN: ${DUCKDNS_TOKEN:-}
+    volumes:
+      - ./duckdns.sh:/duckdns.sh:ro
     restart: unless-stopped
 
   # HTTPS-туннель ngrok (бесплатный статический домен *.ngrok-free.app) — нужен для

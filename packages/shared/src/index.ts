@@ -9,3 +9,4 @@ export * from './api-dto.js';
 export * from './channels.js';
 export * from './music.js';
 export * from './montage.js';
+export * from './memes.js';

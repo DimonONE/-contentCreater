@@ -3,6 +3,7 @@
  *  - outbox-релей (публикация задач из БД в RabbitMQ без потерь);
  *  - диспетчер наступивших публикаций (каждые 30 с);
  *  - cron поиска по правилам;
+ *  - ежедневную пачку мемов;
  *  - автопланирование готовых клипов;
  *  - обновление OAuth-токенов;
  *  - очистку хранилища;
@@ -29,6 +30,7 @@ import {
   type JobMessage,
 } from '@content-move/shared';
 import { autoplanReadyVariants } from './autoplan.js';
+import { runDailyMemes } from './daily-memes.js';
 import { logger } from './logger.js';
 
 const LEADER_KEY = 'scheduler:leader';
@@ -139,11 +141,11 @@ async function runDiscoveryCron(): Promise<void> {
   const now = new Date();
   for (const rule of rules) {
     try {
-      const cron = new Cron(rule.cron);
-      const prev = cron.previousRun();
-      if (!prev) continue;
-      // Запускаем, если предыдущий запуск по cron наступил после lastRunAt.
-      if (!rule.lastRunAt || prev > rule.lastRunAt) {
+      // previousRun() у croner — время последнего фактического срабатывания задачи (для
+      // объекта без функции всегда null), поэтому считаем от lastRunAt: пора, если
+      // следующий по расписанию момент после прошлого запуска уже наступил.
+      const due = rule.lastRunAt ? new Cron(rule.cron).nextRun(rule.lastRunAt) : now;
+      if (due && due <= now) {
         await prisma.discoveryRule.update({ where: { id: rule.id }, data: { lastRunAt: now } });
         await prisma.outbox.create({
           data: {
@@ -240,6 +242,7 @@ async function main(): Promise<void> {
   setInterval(() => void relayOutbox(), 1_000);
   setInterval(() => void dispatchPublications(), 30_000);
   setInterval(() => void runDiscoveryCron(), 60_000);
+  setInterval(() => void (isLeader && runDailyMemes(makeMsg)), 60_000);
   setInterval(() => void autoplanReadyVariants().catch((e) => logger.error({ err: e }, 'autoplan')), 20_000);
   setInterval(() => void refreshTokens(), 5 * 60_000);
   setInterval(() => void cleanup(), 60 * 60_000);

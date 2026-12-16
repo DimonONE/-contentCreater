@@ -13,6 +13,7 @@ import Accounts from './pages/Accounts.js';
 import Rules from './pages/Rules.js';
 import Settings from './pages/Settings.js';
 import Channels from './pages/Channels.js';
+import Memes from './pages/Memes.js';
 import Music from './pages/Music.js';
 import Publications from './pages/Publications.js';
 
@@ -33,6 +34,7 @@ export default function App() {
         <Route path="/accounts" element={<Accounts />} />
         <Route path="/rules" element={<Rules />} />
         <Route path="/channels" element={<Channels />} />
+        <Route path="/memes" element={<Memes />} />
         <Route path="/music" element={<Music />} />
         <Route path="/publications" element={<Publications />} />
         <Route path="/settings" element={<Settings />} />

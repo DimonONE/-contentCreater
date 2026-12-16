@@ -42,6 +42,28 @@ export function caption(input: Pick<PublishInput, 'title' | 'description' | 'has
   return [...text].slice(0, 2200).join('');
 }
 
+/** Тело запроса фото-поста. Фото TikTok забирает сам по ссылке (PULL_FROM_URL), загрузки файлом нет. */
+export function photoPostBody(input: Pick<PublishInput, 'title' | 'description' | 'hashtags' | 'imageUrls' | 'isAiGenerated'>, t: NonNullable<PublishInput['tiktok']>) {
+  const text = { title: input.title.slice(0, 90), description: caption(input) };
+  const inbox = t.mode === 'inbox';
+  return {
+    media_type: 'PHOTO',
+    post_mode: inbox ? 'MEDIA_UPLOAD' : 'DIRECT_POST',
+    is_aigc: input.isAiGenerated,
+    post_info: inbox
+      ? text
+      : {
+          ...text,
+          privacy_level: t.privacyLevel,
+          disable_comment: !t.allowComment,
+          auto_add_music: t.autoMusic !== false,
+          brand_content_toggle: t.brandedContent,
+          brand_organic_toggle: t.brandOrganic,
+        },
+    source_info: { source: 'PULL_FROM_URL', photo_images: input.imageUrls ?? [], photo_cover_index: 0 },
+  };
+}
+
 export class TiktokPublisher implements Publisher {
   readonly name = 'tiktok';
   readonly platform = 'TIKTOK';
@@ -68,6 +90,7 @@ export class TiktokPublisher implements Publisher {
     if (!t) {
       throw WorkerError.fatal(ErrorCode.UPLOAD_FAILED, 'Публикация в TikTok не подтверждена — откройте её и нажмите «Настроить и опубликовать в TikTok»');
     }
+    if (input.imageUrls?.length) return this.publishPhoto(input, t);
     const bytes = await readFile(input.videoPath);
     // Свежий creator_info: выбранная приватность должна быть всё ещё доступна.
     const creator = await this.getCreatorInfo(input.accessToken);
@@ -126,6 +149,24 @@ export class TiktokPublisher implements Publisher {
     return { externalId: publish_id, url: '' };
   }
 
+  private async publishPhoto(input: PublishInput, t: NonNullable<PublishInput['tiktok']>): Promise<PublishResult> {
+    if (t.mode !== 'inbox') {
+      const creator = await this.getCreatorInfo(input.accessToken);
+      if (!creator.privacyLevels.includes(t.privacyLevel)) {
+        throw WorkerError.fatal(ErrorCode.UPLOAD_FAILED, `Выбранная видимость «${t.privacyLevel}» сейчас недоступна для аккаунта — выберите заново`);
+      }
+    }
+    const res = await fetch(`${API}/post/publish/content/init/`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${input.accessToken}`, 'Content-Type': 'application/json; charset=UTF-8' },
+      body: JSON.stringify(photoPostBody(input, t)),
+    });
+    const data = (await res.json().catch(() => ({}))) as { data?: { publish_id?: string }; error?: { code: string; message: string } };
+    this.throwOnError(data.error);
+    if (!data.data?.publish_id) throw WorkerError.retryable(ErrorCode.UPLOAD_FAILED, `tiktok photo init ${res.status}`);
+    return { externalId: data.data.publish_id, url: '' };
+  }
+
   async checkStatus(externalId: string, accessToken: string, accountHandle?: string | null): Promise<PublishStatus> {
     const res = await fetch(`${API}/post/publish/status/fetch/`, {
       method: 'POST',
@@ -145,6 +186,8 @@ export class TiktokPublisher implements Publisher {
         ? { state: 'published', postId: String(postId), url: tiktokPostUrl(String(postId), accountHandle) }
         : { state: 'published', url: '' };
     }
+    // Режим «во входящие»: дальше пост оформляет пользователь в приложении TikTok.
+    if (status === 'SEND_TO_USER_INBOX') return { state: 'published', url: '' };
     if (status === 'FAILED') return { state: 'failed', error: `TikTok: ${data.data?.fail_reason ?? 'публикация не прошла'}` };
     return { state: 'processing' };
   }
@@ -167,6 +210,13 @@ export class TiktokPublisher implements Publisher {
       case 'access_token_invalid':
       case 'scope_not_authorized':
         throw WorkerError.fatal(ErrorCode.TOKEN_REVOKED, msg('Доступ к аккаунту TikTok недействителен — переподключите аккаунт в «Аккаунтах»'));
+      case 'url_ownership_unverified':
+        throw WorkerError.fatal(
+          ErrorCode.UPLOAD_FAILED,
+          msg('TikTok не считает адрес панели подтверждённым. В developers.tiktok.com → приложение → Content Posting API → Verify domains добавьте URL prefix панели (для песочницы — отдельно)'),
+        );
+      case 'spam_risk_too_many_pending_share':
+        throw WorkerError.fatal(ErrorCode.SPAM_RISK, msg('Во входящих TikTok уже 5 неопубликованных постов за сутки — сначала опубликуйте их'));
       case 'privacy_level_option_mismatch':
       case 'invalid_params':
         throw WorkerError.fatal(ErrorCode.UPLOAD_FAILED, msg(`TikTok отклонил параметры поста: ${error.message}`));

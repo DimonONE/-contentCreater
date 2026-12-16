@@ -190,6 +190,7 @@ export type ErrorKind = (typeof ErrorKind)[keyof typeof ErrorKind];
 
 export const ErrorCode = {
   RIGHTS_NOT_CONFIRMED: 'RIGHTS_NOT_CONFIRMED',
+  IMAGE_FAILED: 'IMAGE_FAILED',
   DOWNLOAD_FAILED: 'DOWNLOAD_FAILED',
   INVALID_FILE: 'INVALID_FILE',
   STT_FAILED: 'STT_FAILED',

@@ -4,6 +4,7 @@ import { api } from '../lib/api.js';
 
 const NAV = [
   { to: '/dashboard', label: 'Дашборд', icon: '📊' },
+  { to: '/memes', label: 'Мемы', icon: '😹' },
   { to: '/pipeline', label: 'Пайплайн', icon: '🧩' },
   { to: '/sources', label: 'Источники', icon: '🎞️' },
   { to: '/clips', label: 'Клипы', icon: '▶️' },
@@ -18,7 +19,7 @@ const NAV = [
 ];
 
 // Частые экраны — в нижней панели вкладок на телефоне (ТЗ 10.1).
-const TABS = ['/sources', '/clips', '/publications', '/calendar'];
+const TABS = ['/memes', '/clips', '/publications', '/calendar'];
 
 const navItemClass = ({ isActive }: { isActive: boolean }) =>
   `flex min-h-[44px] items-center gap-3 rounded-md px-3 text-sm sm:min-h-[36px] ${

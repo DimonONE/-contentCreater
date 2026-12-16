@@ -16,15 +16,17 @@ import { handleDubPoll } from './handlers/dub-poll.js';
 import { handleRender } from './handlers/render.js';
 import { handlePublish } from './handlers/publish.js';
 import { handlePublishPoll } from './handlers/publish-poll.js';
+import { handleMeme } from './handlers/meme.js';
 import { handleStats } from './handlers/stats.js';
 
-type EntityKind = 'source' | 'clip' | 'clip_variant' | 'publication';
+type EntityKind = 'source' | 'clip' | 'clip_variant' | 'publication' | 'meme';
 
 const modelFor: Record<EntityKind, { updateMany: (a: unknown) => Promise<{ count: number }> }> = {
   source: prisma.sourceVideo as never,
   clip: prisma.clip as never,
   clip_variant: prisma.clipVariant as never,
   publication: prisma.publication as never,
+  meme: prisma.meme as never,
 };
 
 function markFailed(entityKind: EntityKind) {
@@ -62,6 +64,7 @@ const WORKER_QUEUES: Record<string, QueueReg[]> = {
     { queue: Queue.CLIP_DUB, type: 'dub', prefetch: 3, handler: handleDub, entity: 'clip_variant' },
     { queue: Queue.CLIP_DUB_POLL, type: 'dub.poll', prefetch: 3, handler: handleDubPoll, entity: 'clip_variant' },
   ],
+  meme: [{ queue: Queue.MEME_GENERATE, type: 'meme', prefetch: 1, handler: handleMeme, entity: 'meme' }],
   publish: [
     { queue: Queue.PUBLISH_YOUTUBE, type: 'publish', prefetch: 2, handler: handlePublish, entity: 'publication' },
     { queue: Queue.PUBLISH_TIKTOK, type: 'publish', prefetch: 2, handler: handlePublish, entity: 'publication' },

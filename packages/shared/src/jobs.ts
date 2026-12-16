@@ -22,6 +22,7 @@ export const Queue = {
   PUBLISH_TIKTOK: 'publish.tiktok',
   PUBLISH_POLL: 'publish.poll',
   STATS_COLLECT: 'stats.collect',
+  MEME_GENERATE: 'meme.generate',
 } as const;
 export type Queue = (typeof Queue)[keyof typeof Queue];
 export const ALL_QUEUES: Queue[] = Object.values(Queue);
@@ -58,6 +59,7 @@ export const JobType = {
   PUBLISH: 'publish',
   PUBLISH_POLL: 'publish.poll',
   STATS: 'stats',
+  MEME: 'meme',
 } as const;
 export type JobType = (typeof JobType)[keyof typeof JobType];
 
