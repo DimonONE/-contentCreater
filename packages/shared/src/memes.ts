@@ -28,8 +28,8 @@ export const normalizeHashtags = (tags: string[]): string[] => [
   ...new Set(tags.map((t) => `#${t.replace(/[^\p{L}\p{N}_]/gu, '')}`).filter((t) => t.length > 1)),
 ];
 
-/** Основы слов (первые 5 букв) — чтобы «печатает» и «печатал» совпадали. */
-const stems = (t: string): Set<string> => new Set((t.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).map((w) => w.slice(0, 5)));
+/** Основы слов (первые 4 буквы, ё = е) — чтобы «печатает» и «печатал» совпадали. */
+const stems = (t: string): Set<string> => new Set((t.toLowerCase().replace(/ё/g, 'е').match(/[\p{L}\p{N}]{3,}/gu) ?? []).map((w) => w.slice(0, 4)));
 
 /** Та же шутка другими словами: совпало больше половины основ более короткого текста. */
 export function isSameJoke(a: string, b: string): boolean {

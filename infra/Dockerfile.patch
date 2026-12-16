@@ -1,0 +1,11 @@
+# Быстрое обновление кода поверх готового образа, когда на диске нет места для полной сборки.
+FROM content-move-node:app
+COPY packages/shared/src packages/shared/src
+COPY packages/db/src packages/db/src
+COPY packages/media/src packages/media/src
+COPY packages/providers/src packages/providers/src
+COPY apps/scheduler/src apps/scheduler/src
+COPY apps/workers/src apps/workers/src
+COPY apps/api/src apps/api/src
+RUN NODE_OPTIONS=--max-old-space-size=1024 pnpm --workspace-concurrency=1 --filter @content-move/shared --filter @content-move/db --filter @content-move/media --filter @content-move/providers --filter @content-move/scheduler --filter @content-move/workers --filter @content-move/api build >/dev/null \
+    && cd packages/shared && npx vitest run src 2>&1 | grep -E "Tests|FAIL" && cd ../providers && npx vitest run src 2>&1 | grep -E "Tests|FAIL"
