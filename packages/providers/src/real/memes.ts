@@ -169,7 +169,8 @@ export function memeSlots(lang: 'ru' | 'en', n: number, topic: string | undefine
     ? Array(n).fill(topic)
     : pick([...pick(season, Math.ceil(n / 2)), ...pick(EVERYDAY[lang], n)], n);
   // Животные — не больше одного на пачку.
-  const casts = [...pick(CASTS.filter((c) => c !== 'an animal'), n - 1), Math.random() < 0.5 ? 'an animal' : pick(CASTS, 1)[0]!];
+  const people = pick(CASTS.filter((c) => c !== 'an animal'), n);
+  const casts = [...people.slice(0, n - 1), Math.random() < 0.5 ? 'an animal' : people[n - 1] ?? 'an animal'];
   return pick(casts, n).map((cast, i) => ({ slot: i + 1, cast, theme: themes[i % themes.length]! }));
 }
 
