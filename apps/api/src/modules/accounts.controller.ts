@@ -1,9 +1,12 @@
-import { BadRequestException, Controller, Delete, Get, Param, Query, Res } from '@nestjs/common';
+import { BadRequestException, Controller, Delete, Get, NotFoundException, Param, Post, Query, Res } from '@nestjs/common';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { FastifyReply } from 'fastify';
 import { encryptToken, prisma } from '@content-move/db';
 import { Platform } from '@content-move/shared';
 import {
+  automationAuthorize,
+  automationConfigured,
+  automationStatus,
   isMockPlatform,
   tiktokAuthorizeUrl,
   tiktokConfigured,
@@ -141,6 +144,37 @@ export class AccountsController {
     } catch (e) {
       return back({ error: (e as Error).message.slice(0, 200) });
     }
+  }
+
+  /** Сессия Chrome для публикации через браузер (сервис tiktok-automation). */
+  @Get(':id/browser')
+  async browserStatus(@Param('id') id: string) {
+    if (!automationConfigured()) return { configured: false };
+    const externalId = await this.tiktokExternalId(id);
+    try {
+      return { configured: true, ...(await automationStatus(externalId)) };
+    } catch (e) {
+      return { configured: true, status: 'unavailable', error: (e as Error).message };
+    }
+  }
+
+  /** Открыть страницу входа в Chrome; войти нужно вручную в окне noVNC. */
+  @Post(':id/browser/authorize')
+  async browserAuthorize(@Param('id') id: string) {
+    const externalId = await this.tiktokExternalId(id);
+    try {
+      await automationAuthorize(externalId);
+    } catch (e) {
+      throw new BadRequestException((e as Error).message);
+    }
+    return { ok: true };
+  }
+
+  private async tiktokExternalId(id: string): Promise<string> {
+    const a = await prisma.platformAccount.findUnique({ where: { id }, select: { platform: true, externalId: true } });
+    if (!a) throw new NotFoundException();
+    if (a.platform !== Platform.TIKTOK) throw new BadRequestException('Это не аккаунт TikTok');
+    return a.externalId;
   }
 
   @Delete(':id')

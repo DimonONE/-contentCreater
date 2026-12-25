@@ -119,6 +119,8 @@ export interface DubProvider {
 }
 
 export interface PublishInput {
+  /** ID задачи очереди: одинаков при повторах, ключ идемпотентности для внешних сервисов. */
+  jobId?: string;
   platform: string;
   accountExternalId: string;
   accessToken: string;

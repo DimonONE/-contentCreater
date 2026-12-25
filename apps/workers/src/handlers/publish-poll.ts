@@ -5,7 +5,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { decryptToken, prisma, transition } from '@content-move/db';
-import { publishEvent, publishRetry, type WorkerContext } from '@content-move/queue';
+import { publishEvent, publishRetry, releasePublishGuard, type WorkerContext } from '@content-move/queue';
 import {
   EntityType,
   ErrorCode,
@@ -16,9 +16,15 @@ import {
   RetryQueue,
   WorkerError,
 } from '@content-move/shared';
-import { getPublisher } from '@content-move/providers';
+import { BROWSER_JOB_PREFIX, getPublisher } from '@content-move/providers';
 
 const MAX_POLLS = 60;
+
+/** Без этого повтор после отказа площадки молча пропускался бы как «уже отправлено». */
+async function allowRetry(publicationId: string): Promise<void> {
+  await prisma.publication.update({ where: { id: publicationId }, data: { externalPostId: null } });
+  await releasePublishGuard(publicationId);
+}
 
 export async function handlePublishPoll(ctx: WorkerContext): Promise<void> {
   const pub = await prisma.publication.findUnique({
@@ -29,13 +35,21 @@ export async function handlePublishPoll(ctx: WorkerContext): Promise<void> {
   if (pub.status === PublicationStatus.PUBLISHED) return;
 
   const pollAttempt = Number(ctx.msg.payload.pollAttempt ?? 0);
-  if (pollAttempt > MAX_POLLS) throw WorkerError.fatal(ErrorCode.UPLOAD_FAILED, 'превышено число опросов статуса');
+  const browser = pub.externalPostId.startsWith(BROWSER_JOB_PREFIX);
+  if (pollAttempt > MAX_POLLS) {
+    if (browser) await allowRetry(pub.id);
+    throw WorkerError.fatal(
+      ErrorCode.UPLOAD_FAILED,
+      browser ? 'Chrome не сообщил результат за полчаса. Проверьте профиль TikTok, прежде чем повторять' : 'превышено число опросов статуса',
+    );
+  }
 
   const accessToken = decryptToken(pub.account.accessTokenEnc ?? '');
-  const pb = getPublisher(pub.account.platform, ctx.msg.payload.via);
+  const pb = getPublisher(pub.account.platform, browser ? 'browser' : ctx.msg.payload.via);
   const status = await pb.checkStatus(pub.externalPostId, accessToken, pub.account.handle);
 
   if (status.state === 'failed') {
+    await allowRetry(pub.id);
     await transition(EntityType.PUBLICATION, pub.id, pub.status, PublicationStatus.FAILED, {
       data: { errorCode: ErrorCode.UPLOAD_FAILED, errorMessage: status.error ?? 'processing failed' },
     });
@@ -59,7 +73,7 @@ export async function handlePublishPoll(ctx: WorkerContext): Promise<void> {
 
   // published
   await transition(EntityType.PUBLICATION, pub.id, PublicationStatus.PROCESSING, PublicationStatus.PUBLISHED, {
-    data: { publishedAt: new Date(), externalUrl: status.url || pub.externalUrl, errorCode: null, errorMessage: null },
+    data: { publishedAt: new Date(), externalPostId: browser ? status.postId : undefined, externalUrl: status.url || pub.externalUrl, errorCode: null, errorMessage: null },
   });
   await publishEvent({
     type: EventType.PUBLICATION_PUBLISHED,

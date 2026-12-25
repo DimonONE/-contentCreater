@@ -127,7 +127,12 @@ services:
   api:
     image: content-move-node:app
     build: { context: .., dockerfile: infra/Dockerfile.node, target: app }
-    environment: { <<: *node-env, PORT: '4000', WEB_ORIGIN: '${PUBLIC_BASE_URL:-http://localhost}' }
+    environment:
+      <<: *node-env
+      PORT: '4000'
+      WEB_ORIGIN: '${PUBLIC_BASE_URL:-http://localhost}'
+      TIKTOK_AUTOMATION_URL: ${TIKTOK_AUTOMATION_URL:-http://tiktok-automation:8000}
+      TIKTOK_AUTOMATION_TOKEN: ${TIKTOK_AUTOMATION_TOKEN:-}
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -233,39 +238,29 @@ services:
     command: node apps/workers/dist/main.js
     volumes: ['s3mock:/s3mock']
 
-    # Однократная подготовка прав на постоянном томе Chrome-профилей.
-  tiktok-profile-init:
-    image: alpine:3.21
-    profiles: ['tiktok-browser']
-    user: '0:0'
-    command:
-      - sh
-      - -c
-      - mkdir -p /profiles && chown -R 1200:1201 /profiles && chmod 700 /profiles
-    volumes:
-      - tiktok_profiles:/profiles
-    restart: 'no'
-
-  # Отдельный Chrome + Selenium Grid + noVNC.
-  tiktok-browser:
-    image: selenium/standalone-chrome:4.55.0-20261212
+  # Публикация роликов TikTok через Chrome: Python + FastAPI + noVNC (infra/tiktok-automation/README.md).
+  # API — только внутри Docker-сети; noVNC — только на localhost сервера (доступ по SSH-туннелю).
+  tiktok-automation:
+    build: { context: ./tiktok-automation }
     profiles: ['tiktok-browser']
     shm_size: 2gb
-    depends_on:
-      tiktok-profile-init:
-        condition: service_completed_successfully
     environment:
-      SE_VNC_PASSWORD: ${TIKTOK_VNC_PASSWORD:?Set TIKTOK_VNC_PASSWORD in .env}
-      SE_VNC_VIEW_ONLY: 'false'
-      SE_NODE_MAX_SESSIONS: '1'
-      SE_NODE_OVERRIDE_MAX_SESSIONS: 'false'
-      SE_START_VNC: 'true'
-      SE_START_NO_VNC: 'true'
-    ports:
-      # Только localhost EC2. Публичный доступ запрещён.
-      - '127.0.0.1:${TIKTOK_NOVNC_PORT:-7900}:7900'
-    volumes:
-      - tiktok_profiles:/home/seluser/tiktok-profiles
+      TIKTOK_AUTOMATION_TOKEN: ${TIKTOK_AUTOMATION_TOKEN:-}
+      TIKTOK_VNC_PASSWORD: ${TIKTOK_VNC_PASSWORD:-}
+      TIKTOK_DATA_DIR: /app/data
+    ports: ['127.0.0.1:${TIKTOK_NOVNC_PORT:-7900}:7900']
+    volumes: ['tiktok_sessions:/app/data']
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os,urllib.request as u; u.urlopen(u.Request('http://127.0.0.1:8000/health', headers={'Authorization': 'Bearer ' + os.environ['TIKTOK_AUTOMATION_TOKEN']}), timeout=5)"
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    stop_grace_period: 30s
     restart: unless-stopped
 
   worker-publish:
@@ -275,7 +270,8 @@ services:
       <<: *node-env
       WORKER_TYPE: publish
       TIKTOK_PUBLISHER: ${TIKTOK_PUBLISHER:-api}
-      TIKTOK_WEBDRIVER_URL: ${TIKTOK_WEBDRIVER_URL:-http://tiktok-browser:4444}
+      TIKTOK_AUTOMATION_URL: ${TIKTOK_AUTOMATION_URL:-http://tiktok-automation:8000}
+      TIKTOK_AUTOMATION_TOKEN: ${TIKTOK_AUTOMATION_TOKEN:-}
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -327,4 +323,4 @@ volumes:
   pgdata:
   s3mock:
   caddydata:
-  tiktok_profiles:
+  tiktok_sessions:

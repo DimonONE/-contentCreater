@@ -12,3 +12,4 @@ tmp/
 *.tsbuildinfo
 packages/db/prisma/*.db
 .DS_Store
+__pycache__/

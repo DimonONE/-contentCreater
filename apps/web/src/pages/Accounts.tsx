@@ -53,6 +53,54 @@ function PlatformGuide({ p }: { p: PlatformInfo }) {
   );
 }
 
+const BROWSER_STATUS: Record<string, [string, string]> = {
+  authorized: ['вход выполнен', 'text-emerald-600'],
+  not_authorized: ['нужен вход', 'text-amber-700'],
+  authorizing: ['ждёт вашего входа…', 'text-blue-700'],
+  publishing: ['публикует ролик…', 'text-blue-700'],
+  error: ['ошибка', 'text-red-600'],
+  unavailable: ['сервис недоступен', 'text-red-600'],
+};
+
+/** Сессия Chrome для публикации через браузер: статус и ручной вход. */
+function BrowserSession({ id }: { id: string }) {
+  const qc = useQueryClient();
+  const { data } = useQuery({
+    queryKey: ['accounts', id, 'browser'],
+    queryFn: () => api.get<{ configured: boolean; status?: string; error?: string | null }>(`/accounts/${id}/browser`),
+    refetchInterval: (q) => (['authorizing', 'publishing'].includes(q.state.data?.status ?? '') ? 3000 : 30_000),
+  });
+  const login = useMutation({
+    mutationFn: () => api.post(`/accounts/${id}/browser/authorize`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['accounts', id, 'browser'] }),
+  });
+  if (!data?.configured) return null;
+  const [label, color] = BROWSER_STATUS[data.status ?? ''] ?? [data.status, ''];
+  const busy = ['authorizing', 'publishing', 'unavailable'].includes(data.status ?? '');
+  let loginError = (login.error as Error | null)?.message;
+  try {
+    loginError = loginError && JSON.parse(loginError).message;
+  } catch {
+    /* текст как есть */
+  }
+  return (
+    <div className="mt-2 border-t border-slate-100 pt-2 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        <span>Chrome: <span className={color}>{label}</span></span>
+        <button className="btn-sm btn-ghost" disabled={busy || login.isPending} onClick={() => login.mutate()}>
+          {data.status === 'authorized' ? 'Проверить вход' : 'Войти через Chrome'}
+        </button>
+      </div>
+      {data.status === 'authorizing' && (
+        <p className="mt-1 text-slate-600">
+          Откройте SSH-туннель к серверу и <span className="font-mono">http://localhost:7900</span>, затем войдите в TikTok в окне Chrome. Статус обновится сам.
+        </p>
+      )}
+      {(loginError || data.error) && <p className="mt-1 break-words text-red-600">{loginError || data.error}</p>}
+    </div>
+  );
+}
+
 export default function Accounts() {
   const qc = useQueryClient();
   const { data } = useQuery({ queryKey: ['accounts'], queryFn: () => api.get<any[]>('/accounts') });
@@ -132,6 +180,7 @@ export default function Accounts() {
                 {' · '}
                 {a.auditMode === 'PRIVATE_ONLY' ? '🔒 только приватные посты' : '🌐 публичные посты'}
               </div>
+              {a.platform === 'TIKTOK' && !a.mock && a.status === 'ACTIVE' && <BrowserSession id={a.id} />}
             </div>
             <button className="btn-sm btn-ghost text-red-600" onClick={() => disconnect.mutate(a.id)}>Отключить</button>
           </div>

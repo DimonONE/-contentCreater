@@ -85,6 +85,7 @@ export async function handlePublish(ctx: WorkerContext): Promise<void> {
 
     // TikTok: creator_info (доступная приватность) запрашивает сам публикатор (ТЗ 6.6).
     result = await pb.publish({
+      jobId: ctx.msg.jobId,
       platform: pub.account.platform,
       accountExternalId: pub.account.externalId,
       accessToken,
@@ -98,7 +99,8 @@ export async function handlePublish(ctx: WorkerContext): Promise<void> {
       // Вернуть true, когда научится: озвучка и перевод — синтетика, TikTok требует их помечать.
       isAiGenerated: Boolean(pub.meme) || pub.account.platform !== Platform.TIKTOK,
       publishAt: null,
-      tiktok: (pub.platformSettings as PublishInput['tiktok']) ?? null,
+      // Кнопка проверки через браузер предупреждает, что настройки панели не применяются.
+      tiktok: ctx.msg.payload.via === 'browser' ? null : ((pub.platformSettings as PublishInput['tiktok']) ?? null),
     });
   } catch (err) {
     await releasePublishGuard(pub.id);

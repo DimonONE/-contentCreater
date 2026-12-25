@@ -1,66 +1,46 @@
-import { WorkerError, ErrorCode } from '@content-move/shared';
-import type { PublishResult, PublishStatus } from '@content-move/shared';
+/**
+ * Публикация роликов TikTok через Chrome (сервис tiktok-automation). Воркер только передаёт
+ * видео и сразу освобождается; результат узнаёт publish.poll через checkStatus.
+ */
+import { openAsBlob } from 'node:fs';
+import { ErrorCode, ErrorKind, WorkerError, type PublishResult, type PublishStatus } from '@content-move/shared';
 import type { Publisher, PublishInput } from '../types.js';
-import { TiktokPublisher, caption } from './publish-tiktok.js';
-import { TikTokUploader } from './tiktok-uploader.js';
+import { caption, TiktokPublisher } from './publish-tiktok.js';
+import { automationJob, automationPublish } from './tiktok-automation.js';
+
+/** По приставке externalId видно, что статус спрашивать у tiktok-automation, а не у API TikTok. */
+export const BROWSER_JOB_PREFIX = 'browser:';
 
 export class TiktokBrowserPublisher implements Publisher {
   readonly name = 'tiktok-browser';
   readonly platform = 'TIKTOK';
 
-  private readonly uploader = new TikTokUploader();
-  private readonly apiPublisher = new TiktokPublisher();
+  private readonly api = new TiktokPublisher();
 
   async publish(input: PublishInput): Promise<PublishResult> {
-    // Фото-публикации пока оставляем существующему API-адаптеру.
-    if (input.imageUrls?.length) {
-      return this.apiPublisher.publish(input);
-    }
+    // Фото и ролики с меткой ИИ — через официальный API: он умеет их помечать.
+    if (input.imageUrls?.length || input.isAiGenerated) return this.api.publish(input);
+    if (!input.jobId) throw WorkerError.fatal(ErrorCode.UNKNOWN, 'нет jobId — публикация через Chrome без него небезопасна');
 
-    // Для отложенной публикации используем API.
-    if (input.publishAt && input.publishAt.getTime() > Date.now()) {
-      return this.apiPublisher.publish(input);
-    }
-
-    // Пока не реализована проверка AI disclosure в интерфейсе TikTok,
-    // AI-контент публикуем через официальный API.
-    if (input.isAiGenerated) {
-      return this.apiPublisher.publish(input);
-    }
-
-    // Без автоповтора: Post мог сработать до ошибки, и повтор выложил бы ролик второй раз.
-    const result = await this.uploader
-      .uploadVideo(input.accountExternalId, input.videoPath, caption(input))
-      .catch((e: unknown) => {
-        throw WorkerError.fatal(
-          ErrorCode.UPLOAD_FAILED,
-          `${e instanceof Error ? e.message : String(e)}. Прежде чем повторять, проверьте профиль TikTok: ролик мог уже выйти`,
-        );
-      });
-
-    return {
-      externalId: result.externalId,
-      url: result.url,
-    };
+    const job = await automationPublish(
+      { jobId: input.jobId, accountId: input.accountExternalId, caption: caption(input), settings: input.tiktok ?? null },
+      await openAsBlob(input.videoPath, { type: 'video/mp4' }),
+    );
+    return { externalId: `${BROWSER_JOB_PREFIX}${job.jobId}`, url: '' };
   }
 
-  async checkStatus(
-    externalId: string,
-    accessToken: string,
-    accountHandle?: string | null,
-  ): Promise<PublishStatus> {
-    // Selenium уже дождался подтверждения публикации и ссылки на пост.
-    // Для проверки API-публикаций используем официальный адаптер.
-    if (externalId.startsWith('api_')) {
-      return this.apiPublisher.checkStatus(externalId.slice(4), accessToken, accountHandle);
+  async checkStatus(externalId: string, accessToken: string, accountHandle?: string | null): Promise<PublishStatus> {
+    if (!externalId.startsWith(BROWSER_JOB_PREFIX)) return this.api.checkStatus(externalId, accessToken, accountHandle);
+    let job;
+    try {
+      job = await automationJob(externalId.slice(BROWSER_JOB_PREFIX.length));
+    } catch (e) {
+      // Сервис перезапускается — это не отказ TikTok: спросим позже (число опросов ограничено).
+      if (e instanceof WorkerError && e.kind === ErrorKind.RETRYABLE) return { state: 'processing' };
+      return { state: 'failed', error: `${(e as Error).message}. Проверьте профиль TikTok, прежде чем повторять` };
     }
-
-    return {
-      state: 'published',
-      postId: externalId,
-      url: accountHandle
-        ? `https://www.tiktok.com/@${accountHandle}/video/${externalId}`
-        : `https://www.tiktok.com/video/${externalId}`,
-    };
+    if (job.status === 'queued' || job.status === 'processing') return { state: 'processing' };
+    if (job.status === 'completed' && job.externalId && job.url) return { state: 'published', postId: job.externalId, url: job.url };
+    return { state: 'failed', error: job.errorMessage ?? 'Chrome не подтвердил публикацию. Проверьте профиль TikTok, прежде чем повторять' };
   }
 }
