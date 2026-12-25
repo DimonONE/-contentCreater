@@ -123,6 +123,8 @@ function PublicationBody({ id, onClose }: { id: string; onClose: () => void }) {
         </div>
       )}
 
+     публікація сразу {browserButton}
+
       {/* Результат: ссылка на пост */}
       {pub.status === 'PUBLISHED' && !pub.mock &&
         (pub.platformSettings?.mode === 'inbox' ? (
