@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../lib/api.js';
 import { useMediaUrl } from '../lib/media.js';
 import { PLATFORM_ICON, PLATFORM_LABEL, StatusBadge, toLocalInput } from '../lib/publications.js';
+import { ConfirmButton } from './ConfirmButton.js';
 import { Sheet } from './Sheet.js';
 import { TikTokPostSheet } from './TikTokPostSheet.js';
 
@@ -49,6 +50,7 @@ function PublicationBody({ id, onClose }: { id: string; onClose: () => void }) {
     onClose();
   };
   const publishNow = useMutation({ mutationFn: () => api.post(`/publications/${id}/publish-now`), onSuccess: refresh });
+  const viaBrowser = useMutation({ mutationFn: () => api.post(`/publications/${id}/tiktok-browser`), onSuccess: refresh });
   const move = useMutation({ mutationFn: (scheduledAt: string) => api.patch(`/publications/${id}`, { scheduledAt }), onSuccess: refresh });
   const setStatus = useMutation({
     mutationFn: (status: 'DRAFT' | 'SCHEDULED') =>
@@ -76,8 +78,24 @@ function PublicationBody({ id, onClose }: { id: string; onClose: () => void }) {
   const realTiktok = pub.account?.platform === 'TIKTOK' && !pub.mock;
   const platform = PLATFORM_LABEL[pub.account?.platform] ?? pub.account?.platform;
   const t = texts ?? { title: pub.title ?? '', description: pub.description ?? '', hashtags: (pub.hashtags ?? []).join(' ') };
-  const error = (publishNow.error ?? move.error ?? setStatus.error ?? cancel.error ?? saveTexts.error) as Error | null;
+  const error = (publishNow.error ?? viaBrowser.error ?? move.error ?? setStatus.error ?? cancel.error ?? saveTexts.error) as Error | null;
   const stats = pub.stats as Record<string, { views?: number; likes?: number; comments?: number; shares?: number }> | null;
+
+  const browserButton = pub.variant && (
+    <>
+      <ConfirmButton
+        className="btn btn-ghost w-full"
+        confirmText="Ролик выйдет по-настоящему. Публикуем?"
+        disabled={viaBrowser.isPending}
+        onConfirm={() => viaBrowser.mutate()}
+      >
+        🧪 Проверить публикацию через браузер
+      </ConfirmButton>
+      <p className="-mt-1 text-xs text-slate-500">
+        Настоящая публикация через Chrome. Видимость из панели не применяется — ролик могут увидеть все.
+      </p>
+    </>
+  );
 
   return (
     <div className="flex flex-col gap-4">
@@ -135,7 +153,10 @@ function PublicationBody({ id, onClose }: { id: string; onClose: () => void }) {
           <div className="mt-1 break-words">{pub.errorMessage ?? 'без описания — см. историю ниже'}</div>
           {pub.licensed &&
             (realTiktok ? (
-              <button className="btn btn-blue mt-2 w-full" onClick={() => setTiktokOpen(true)}>↻ Проверить настройки и повторить</button>
+              <div className="mt-2 flex flex-col gap-2">
+                <button className="btn btn-blue w-full" onClick={() => setTiktokOpen(true)}>↻ Проверить настройки и повторить</button>
+                {browserButton}
+              </div>
             ) : (
               <button className="btn btn-blue mt-2 w-full" disabled={publishNow.isPending} onClick={() => publishNow.mutate()}>
                 ↻ Повторить публикацию
@@ -192,6 +213,7 @@ function PublicationBody({ id, onClose }: { id: string; onClose: () => void }) {
               🎵 Настроить и опубликовать в TikTok
             </button>
           )}
+          {pub.licensed && realTiktok && browserButton}
           {realTiktok && pub.needsTiktokConsent && (
             <p className="-mt-1 text-xs text-slate-500">
               TikTok требует, чтобы видимость и разрешения вы выбрали сами для каждого поста — поэтому публикация ждёт подтверждения.

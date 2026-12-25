@@ -275,6 +275,23 @@ export class PublicationsController {
     return { ok: true, scheduled: Boolean(when) };
   }
 
+  /** Проверка публикации через Chrome (Selenium): ролик выходит по-настоящему, видимость — как на странице TikTok. */
+  @Post(':id/tiktok-browser')
+  async tiktokBrowser(@Param('id') id: string) {
+    const pub = await this.tiktokPub(id);
+    if (!pub.variant) throw new BadRequestException('Через браузер публикуются только ролики, не мемы');
+    if (!pub.variant.finalKey) throw new BadRequestException('Ролик ещё не готов');
+    if (!isLicensed(pub)) throw new ForbiddenException(LICENSE_REQUIRED);
+    // Условие в самом UPDATE: два быстрых нажатия не поставят две задачи.
+    const { count } = await prisma.publication.updateMany({
+      where: { id, status: { in: [PublicationStatus.DRAFT, PublicationStatus.SCHEDULED, PublicationStatus.FAILED] } },
+      data: { status: PublicationStatus.QUEUED, scheduledAt: new Date(), errorCode: null, errorMessage: null },
+    });
+    if (count === 0) throw new BadRequestException('Публикация уже отправлена или отменена');
+    await enqueueJob(Queue.PUBLISH_TIKTOK, JobType.PUBLISH, 'publication', id, { via: 'browser' });
+    return { ok: true };
+  }
+
   private async tiktokPub(id: string) {
     const pub = await prisma.publication.findUnique({
       where: { id },

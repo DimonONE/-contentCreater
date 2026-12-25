@@ -15,7 +15,10 @@ import {
   MockPublisher,
   MockSttProvider,
 } from './mocks.js';
-import { ApifyTiktokDiscoveryProvider, TiktokManualDiscoveryProvider } from './real/discovery-tiktok.js';
+import {
+  ApifyTiktokDiscoveryProvider,
+  TiktokManualDiscoveryProvider,
+} from './real/discovery-tiktok.js';
 import { isDirectMediaUrl, YoutubeDiscoveryProvider } from './real/discovery-youtube.js';
 import { YtDlpDownloader } from './real/download-ytdlp.js';
 import { ElevenLabsDubProvider, ElevenLabsSttProvider } from './real/elevenlabs.js';
@@ -24,6 +27,7 @@ import { HeuristicLlmProvider } from './real/llm-heuristic.js';
 import { WhisperSttProvider } from './real/stt-whisper.js';
 import { PiperDubProvider } from './real/tts-piper.js';
 import { AggregatorPublisher, TiktokPublisher } from './real/publish-tiktok.js';
+import { TiktokBrowserPublisher } from './real/publish-tiktok-browser.js';
 import { YoutubePublisher } from './real/publish-youtube.js';
 import type {
   DiscoveryProvider,
@@ -77,7 +81,9 @@ export function isMockUrl(url: string): boolean {
  */
 export function getDownloader(platform: string, url = ''): Downloader {
   if (isDirectMediaUrl(url)) return new YtDlpDownloader();
-  return isMockPlatform(platform) && (isMockUrl(url) || !url) ? new MockDownloader() : new YtDlpDownloader();
+  return isMockPlatform(platform) && (isMockUrl(url) || !url)
+    ? new MockDownloader()
+    : new YtDlpDownloader();
 }
 
 export function getSttProvider(): SttProvider {
@@ -103,8 +109,19 @@ export function getDubProvider(): DubProvider {
     : new PiperDubProvider();
 }
 
-export function getPublisher(platform: string): Publisher {
+/** via='browser' — принудительно через Chrome (кнопка проверки), независимо от TIKTOK_PUBLISHER. */
+export function getPublisher(platform: string, via?: unknown): Publisher {
   if (isMockPlatform(platform)) return new MockPublisher(platform);
-  if (process.env.USE_AGGREGATOR === 'true') return new AggregatorPublisher(platform);
-  return platform === Platform.TIKTOK ? new TiktokPublisher() : new YoutubePublisher();
+
+  if (process.env.USE_AGGREGATOR === 'true') {
+    return new AggregatorPublisher(platform);
+  }
+
+  if (platform === Platform.TIKTOK) {
+    return via === 'browser' || process.env.TIKTOK_PUBLISHER === 'browser'
+      ? new TiktokBrowserPublisher()
+      : new TiktokPublisher();
+  }
+
+  return new YoutubePublisher();
 }

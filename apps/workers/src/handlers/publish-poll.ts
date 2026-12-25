@@ -32,7 +32,7 @@ export async function handlePublishPoll(ctx: WorkerContext): Promise<void> {
   if (pollAttempt > MAX_POLLS) throw WorkerError.fatal(ErrorCode.UPLOAD_FAILED, 'превышено число опросов статуса');
 
   const accessToken = decryptToken(pub.account.accessTokenEnc ?? '');
-  const pb = getPublisher(pub.account.platform);
+  const pb = getPublisher(pub.account.platform, ctx.msg.payload.via);
   const status = await pb.checkStatus(pub.externalPostId, accessToken, pub.account.handle);
 
   if (status.state === 'failed') {
@@ -50,7 +50,7 @@ export async function handlePublishPoll(ctx: WorkerContext): Promise<void> {
       entityId: pub.id,
       attempt: 0,
       traceId: ctx.msg.traceId,
-      payload: { pollAttempt: pollAttempt + 1 },
+      payload: { ...ctx.msg.payload, pollAttempt: pollAttempt + 1 },
       createdAt: new Date().toISOString(),
     });
     await ctx.progress('processing', Math.min(95, 80 + pollAttempt));

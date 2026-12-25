@@ -18,7 +18,7 @@ x-node-env: &node-env
   S3_BUCKET: content-move
   S3_ACCESS_KEY: minioadmin
   S3_SECRET_KEY: minioadmin
-  S3_FORCE_PATH_STYLE: "true"
+  S3_FORCE_PATH_STYLE: 'true'
   # Общий каталог mock-хранилища (том s3mock) — обмен артефактами между воркерами
   # без MinIO при MOCK_PROVIDERS=true. Для реального S3/MinIO удалите и поднимите minio.
   MOCK_S3_DIR: /s3mock
@@ -66,9 +66,9 @@ services:
       POSTGRES_USER: contentmove
       POSTGRES_PASSWORD: contentmove
       POSTGRES_DB: contentmove
-    volumes: ["pgdata:/var/lib/postgresql/data"]
+    volumes: ['pgdata:/var/lib/postgresql/data']
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U contentmove"]
+      test: ['CMD-SHELL', 'pg_isready -U contentmove']
       interval: 5s
       timeout: 5s
       retries: 10
@@ -77,7 +77,7 @@ services:
     image: redis:7-alpine
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ['CMD', 'redis-cli', 'ping']
       interval: 5s
       timeout: 5s
       retries: 10
@@ -89,7 +89,7 @@ services:
       RABBITMQ_DEFAULT_USER: contentmove
       RABBITMQ_DEFAULT_PASS: contentmove
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      test: ['CMD', 'rabbitmq-diagnostics', '-q', 'ping']
       interval: 10s
       timeout: 10s
       retries: 10
@@ -99,13 +99,17 @@ services:
 
   # Бесплатный self-hosted перевод (EN→RU) для voiceover. Первый старт качает модели.
   libretranslate:
-    profiles: ["video"]
+    profiles: ['video']
     image: libretranslate/libretranslate:latest
     environment:
-      LT_LOAD_ONLY: "en,ru"
-      LT_DISABLE_WEB_UI: "true"
+      LT_LOAD_ONLY: 'en,ru'
+      LT_DISABLE_WEB_UI: 'true'
     healthcheck:
-      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:5000/languages')\" || exit 1"]
+      test:
+        [
+          'CMD-SHELL',
+          'python3 -c "import urllib.request; urllib.request.urlopen(''http://localhost:5000/languages'')" || exit 1',
+        ]
       interval: 15s
       timeout: 10s
       retries: 30
@@ -123,21 +127,21 @@ services:
   api:
     image: content-move-node:app
     build: { context: .., dockerfile: infra/Dockerfile.node, target: app }
-    environment: { <<: *node-env, PORT: "4000", WEB_ORIGIN: "${PUBLIC_BASE_URL:-http://localhost}" }
+    environment: { <<: *node-env, PORT: '4000', WEB_ORIGIN: '${PUBLIC_BASE_URL:-http://localhost}' }
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
     command: node apps/api/dist/main.js
     restart: unless-stopped
-    volumes: ["s3mock:/s3mock"]
+    volumes: ['s3mock:/s3mock']
 
   web:
     restart: unless-stopped
     build: { context: .., dockerfile: infra/Dockerfile.web }
     depends_on: [api]
     # С профилем https порт 80 занимает Caddy — тогда WEB_PORT_BIND=127.0.0.1:8080 (только локально).
-    ports: ["${WEB_PORT_BIND:-80}:80"]
+    ports: ['${WEB_PORT_BIND:-80}:80']
 
   scheduler:
     image: content-move-node:app
@@ -149,10 +153,10 @@ services:
       rabbitmq: { condition: service_healthy }
     restart: unless-stopped
     command: node apps/scheduler/dist/main.js
-    volumes: ["s3mock:/s3mock"]
+    volumes: ['s3mock:/s3mock']
 
   worker-discovery:
-    profiles: ["video"]
+    profiles: ['video']
     image: content-move-node:app
     build: { context: .., dockerfile: infra/Dockerfile.node, target: app }
     environment: { <<: *node-env, WORKER_TYPE: discovery }
@@ -162,10 +166,10 @@ services:
       rabbitmq: { condition: service_healthy }
     restart: unless-stopped
     command: node apps/workers/dist/main.js
-    volumes: ["s3mock:/s3mock"]
+    volumes: ['s3mock:/s3mock']
 
   worker-download:
-    profiles: ["video"]
+    profiles: ['video']
     image: content-move-node:app
     build: { context: .., dockerfile: infra/Dockerfile.node, target: app }
     environment: { <<: *node-env, WORKER_TYPE: download }
@@ -175,10 +179,10 @@ services:
       rabbitmq: { condition: service_healthy }
     restart: unless-stopped
     command: node apps/workers/dist/main.js
-    volumes: ["s3mock:/s3mock"]
+    volumes: ['s3mock:/s3mock']
 
   worker-analyze:
-    profiles: ["video"]
+    profiles: ['video']
     image: content-move-node:ai
     build: { context: .., dockerfile: infra/Dockerfile.node, target: ai }
     environment: { <<: *node-env, WORKER_TYPE: analyze }
@@ -188,10 +192,10 @@ services:
       rabbitmq: { condition: service_healthy }
     restart: unless-stopped
     command: node apps/workers/dist/main.js
-    volumes: ["s3mock:/s3mock"]
+    volumes: ['s3mock:/s3mock']
 
   worker-render:
-    profiles: ["video"]
+    profiles: ['video']
     image: content-move-node:app
     build: { context: .., dockerfile: infra/Dockerfile.node, target: app }
     environment: { <<: *node-env, WORKER_TYPE: render }
@@ -202,10 +206,10 @@ services:
     restart: unless-stopped
     command: node apps/workers/dist/main.js
     deploy: { replicas: 2 }
-    volumes: ["s3mock:/s3mock"]
+    volumes: ['s3mock:/s3mock']
 
   worker-dub:
-    profiles: ["video"]
+    profiles: ['video']
     image: content-move-node:ai
     build: { context: .., dockerfile: infra/Dockerfile.node, target: ai }
     environment: { <<: *node-env, WORKER_TYPE: dub }
@@ -215,7 +219,7 @@ services:
       rabbitmq: { condition: service_healthy }
     restart: unless-stopped
     command: node apps/workers/dist/main.js
-    volumes: ["s3mock:/s3mock"]
+    volumes: ['s3mock:/s3mock']
 
   worker-meme:
     image: content-move-node:app
@@ -227,27 +231,66 @@ services:
       rabbitmq: { condition: service_healthy }
     restart: unless-stopped
     command: node apps/workers/dist/main.js
-    volumes: ["s3mock:/s3mock"]
+    volumes: ['s3mock:/s3mock']
+
+    # Однократная подготовка прав на постоянном томе Chrome-профилей.
+  tiktok-profile-init:
+    image: alpine:3.21
+    profiles: ['tiktok-browser']
+    user: '0:0'
+    command:
+      - sh
+      - -c
+      - mkdir -p /profiles && chown -R 1200:1201 /profiles && chmod 700 /profiles
+    volumes:
+      - tiktok_profiles:/profiles
+    restart: 'no'
+
+  # Отдельный Chrome + Selenium Grid + noVNC.
+  tiktok-browser:
+    image: selenium/standalone-chrome:4.55.0-20261212
+    profiles: ['tiktok-browser']
+    shm_size: 2gb
+    depends_on:
+      tiktok-profile-init:
+        condition: service_completed_successfully
+    environment:
+      SE_VNC_PASSWORD: ${TIKTOK_VNC_PASSWORD:?Set TIKTOK_VNC_PASSWORD in .env}
+      SE_VNC_VIEW_ONLY: 'false'
+      SE_NODE_MAX_SESSIONS: '1'
+      SE_NODE_OVERRIDE_MAX_SESSIONS: 'false'
+      SE_START_VNC: 'true'
+      SE_START_NO_VNC: 'true'
+    ports:
+      # Только localhost EC2. Публичный доступ запрещён.
+      - '127.0.0.1:${TIKTOK_NOVNC_PORT:-7900}:7900'
+    volumes:
+      - tiktok_profiles:/home/seluser/tiktok-profiles
+    restart: unless-stopped
 
   worker-publish:
     image: content-move-node:app
     build: { context: .., dockerfile: infra/Dockerfile.node, target: app }
-    environment: { <<: *node-env, WORKER_TYPE: publish }
+    environment:
+      <<: *node-env
+      WORKER_TYPE: publish
+      TIKTOK_PUBLISHER: ${TIKTOK_PUBLISHER:-api}
+      TIKTOK_WEBDRIVER_URL: ${TIKTOK_WEBDRIVER_URL:-http://tiktok-browser:4444}
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
     restart: unless-stopped
     command: node apps/workers/dist/main.js
-    volumes: ["s3mock:/s3mock"]
+    volumes: ['s3mock:/s3mock']
 
   # Постоянный HTTPS (Let's Encrypt) на своём домене/sslip.io. Профиль https +
   # PUBLIC_DOMAIN, PUBLIC_IP, WEB_PORT_BIND=127.0.0.1:8080 в .env; порты 80 и 443 открыты.
   caddy:
     image: caddy:2-alpine
-    profiles: ["https"]
+    profiles: ['https']
     depends_on: [web]
-    ports: ["80:80", "443:443"]
+    ports: ['80:80', '443:443']
     environment:
       PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:-}
       PUBLIC_IP: ${PUBLIC_IP:-}
@@ -260,8 +303,8 @@ services:
   # IP меняется). COMPOSE_PROFILES=https,duckdns + DUCKDNS_SUBDOMAIN, DUCKDNS_TOKEN в .env.
   duckdns:
     image: caddy:2-alpine
-    profiles: ["duckdns"]
-    command: ["sh", "/duckdns.sh"]
+    profiles: ['duckdns']
+    command: ['sh', '/duckdns.sh']
     environment:
       DUCKDNS_SUBDOMAIN: ${DUCKDNS_SUBDOMAIN:-}
       DUCKDNS_TOKEN: ${DUCKDNS_TOKEN:-}
@@ -273,8 +316,8 @@ services:
   # OAuth TikTok. Включается профилем: COMPOSE_PROFILES=tunnel + NGROK_AUTHTOKEN, NGROK_DOMAIN в .env.
   ngrok:
     image: ngrok/ngrok:3
-    profiles: ["tunnel"]
-    command: ["http", "web:80", "--url=${NGROK_DOMAIN:-}", "--log=stdout"]
+    profiles: ['tunnel']
+    command: ['http', 'web:80', '--url=${NGROK_DOMAIN:-}', '--log=stdout']
     environment:
       NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN:-}
     depends_on: [web]
@@ -284,3 +327,4 @@ volumes:
   pgdata:
   s3mock:
   caddydata:
+  tiktok_profiles:

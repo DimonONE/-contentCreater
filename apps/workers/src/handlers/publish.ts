@@ -1,8 +1,8 @@
 /**
  * worker-publish (ТЗ 6.6): загрузка в YouTube/TikTok.
  * Идемпотентность через publish:{id} (SET NX). Публикация блокируется, если
- * права на источник не подтверждены. Метка ИИ-контента проставляется всегда
- * (озвучка/субтитры — синтетика).
+ * права на источник не подтверждены. Метка ИИ-контента проставляется мемам и YouTube;
+ * для роликов TikTok временно отключена (см. isAiGenerated ниже).
  */
 import { join } from 'node:path';
 import { decryptToken, prisma, transition } from '@content-move/db';
@@ -11,6 +11,7 @@ import {
   EntityType,
   ErrorCode,
   JobType,
+  Platform,
   PublicationStatus,
   Queue,
   rightsConfirmed,
@@ -80,7 +81,7 @@ export async function handlePublish(ctx: WorkerContext): Promise<void> {
     }
     await ctx.progress('upload', 20);
 
-    const pb = getPublisher(pub.account.platform);
+    const pb = getPublisher(pub.account.platform, ctx.msg.payload.via);
 
     // TikTok: creator_info (доступная приватность) запрашивает сам публикатор (ТЗ 6.6).
     result = await pb.publish({
@@ -93,7 +94,9 @@ export async function handlePublish(ctx: WorkerContext): Promise<void> {
       description: pub.description,
       hashtags: pub.hashtags,
       privacy: pub.privacy,
-      isAiGenerated: true,
+      // ВРЕМЕННО: ролики TikTok уходят без метки ИИ — браузерный загрузчик ещё не умеет её включать.
+      // Вернуть true, когда научится: озвучка и перевод — синтетика, TikTok требует их помечать.
+      isAiGenerated: Boolean(pub.meme) || pub.account.platform !== Platform.TIKTOK,
       publishAt: null,
       tiktok: (pub.platformSettings as PublishInput['tiktok']) ?? null,
     });
@@ -113,7 +116,7 @@ export async function handlePublish(ctx: WorkerContext): Promise<void> {
 
   // Опрос статуса обработки на платформе.
   await prisma.$transaction(async (tx) => {
-    await enqueue(tx, Queue.PUBLISH_POLL, JobType.PUBLISH_POLL, 'publication', pub.id, { pollAttempt: 0 });
+    await enqueue(tx, Queue.PUBLISH_POLL, JobType.PUBLISH_POLL, 'publication', pub.id, { pollAttempt: 0, via: ctx.msg.payload.via });
   });
   await ctx.progress('polling', 90);
 }
