@@ -1,5 +1,5 @@
 # Chrome + виртуальный дисплей + noVNC + FastAPI в одном контейнере: окно видно человеку при входе.
-FROM python:3.12-slim-bookworm
+FROM python:3.11-slim-bookworm
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl tini xvfb x11vnc novnc websockify fluxbox fonts-liberation fonts-noto-color-emoji \
     && curl -fsSL -o /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb \
