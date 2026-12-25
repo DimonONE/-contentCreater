@@ -15,3 +15,13 @@ http://{$PUBLIC_IP} {
 http://*.sslip.io {
 	redir https://{$PUBLIC_DOMAIN}{uri} permanent
 }
+
+# Klientobot (/home/ubuntu/projects/klientobot): онлайн-запись для салонов. Админка доступна только через bb.
+rezervace.{$PUBLIC_DOMAIN} {
+	encode gzip
+	@admin path /admin /admin/*
+	respond @admin 404
+	reverse_proxy klientobot:8096 {
+		header_up -Cf-Connecting-Ip
+	}
+}
