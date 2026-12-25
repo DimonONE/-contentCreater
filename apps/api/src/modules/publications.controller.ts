@@ -279,8 +279,9 @@ export class PublicationsController {
   @Post(':id/tiktok-browser')
   async tiktokBrowser(@Param('id') id: string) {
     const pub = await this.tiktokPub(id);
-    if (!pub.variant) throw new BadRequestException('Через браузер публикуются только ролики, не мемы');
-    if (!pub.variant.finalKey) throw new BadRequestException('Ролик ещё не готов');
+    if (pub.meme ? pub.meme.status !== 'READY' || !pub.meme.imageKey : !pub.variant?.finalKey) {
+      throw new BadRequestException(pub.meme ? 'Мем ещё не готов' : 'Ролик ещё не готов');
+    }
     if (!isLicensed(pub)) throw new ForbiddenException(LICENSE_REQUIRED);
     // Условие в самом UPDATE: два быстрых нажатия не поставят две задачи.
     const { count } = await prisma.publication.updateMany({

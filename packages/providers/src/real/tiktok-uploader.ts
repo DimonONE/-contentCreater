@@ -13,6 +13,16 @@ const remote = createRequire(import.meta.url)(
   'selenium-webdriver/remote',
 ) as typeof import('selenium-webdriver/remote.js');
 
+const text = (...variants: string[]) =>
+  variants.map((v) => `contains(normalize-space(.), '${v}')`).join(' or ');
+
+const POST_BUTTON = "//button[normalize-space()='Post' or normalize-space()='Опубликовать']";
+const AI_LABEL = `//*[not(*) and (${text('AI-generated content', 'Контент, созданный ИИ', 'Создано ИИ', 'ИИ-контент')})]`;
+const SHOW_MORE = `//*[(self::button or @role='button' or self::div) and not(*) and (${text('Show more', 'Ещё', 'Показать больше')})]`;
+const TOGGLE_NEAR_LABEL =
+  "ancestor::*[.//input[@type='checkbox'] or .//*[@role='switch']][1]//*[(self::input and @type='checkbox') or @role='switch'][1]";
+const CONFIRM_DIALOG = `//*[@role='dialog']//button[${text('Turn on', 'Включить', 'Confirm', 'Подтвердить')}]`;
+
 export interface TikTokUploadResult {
   externalId: string;
   url: string;
@@ -123,10 +133,33 @@ export class TikTokUploader {
     videoPath: string,
     caption: string,
   ): Promise<TikTokUploadResult> {
-    try {
-      const absolutePath = path.resolve(videoPath);
+    return this.upload(accountId, [videoPath], caption, { aiGenerated: false });
+  }
 
-      await fs.access(absolutePath);
+  /**
+   * Фото-пост (мем): картинки загружаются тем же полем, что и видео (TikTok Studio сам
+   * переключается в фото-режим). aiGenerated=true — пост не выйдет без включённой метки ИИ.
+   */
+  public async uploadPhotos(
+    accountId: string,
+    imagePaths: string[],
+    caption: string,
+    opts: { aiGenerated: boolean },
+  ): Promise<TikTokUploadResult> {
+    if (!imagePaths.length) throw new Error('no images to upload');
+    return this.upload(accountId, imagePaths, caption, opts);
+  }
+
+  private async upload(
+    accountId: string,
+    files: string[],
+    caption: string,
+    opts: { aiGenerated: boolean },
+  ): Promise<TikTokUploadResult> {
+    try {
+      const absolutePaths = files.map((f) => path.resolve(f));
+
+      for (const f of absolutePaths) await fs.access(f);
 
       await this.setupDriver(accountId);
 
@@ -147,14 +180,8 @@ export class TikTokUploader {
         this.timeout,
       );
 
-      await fileInput.sendKeys(absolutePath);
-
-      // Ждём окончания обработки видео.
-      await driver.wait(async () => {
-        const elements = await driver.findElements(By.css('input[type="file"]'));
-
-        return elements.length > 0;
-      }, this.timeout);
+      // Несколько файлов в одном поле — через перевод строки (так принимает WebDriver).
+      await fileInput.sendKeys(absolutePaths.join('\n'));
 
       const captionElement = await driver.wait(
         until.elementLocated(By.css('[contenteditable="true"]')),
@@ -165,13 +192,10 @@ export class TikTokUploader {
 
       await captionElement.sendKeys(caption);
 
-      // Не публикуем, пока пользовательские настройки
-      // AI disclosure и приватности не проверены.
-      // Перед нажатием Post эти настройки должны быть
-      // выставлены и проверены отдельным шагом.
+      if (opts.aiGenerated) await this.enableAiLabel();
 
       const postButton = await driver.wait(
-        until.elementLocated(By.xpath("//button[normalize-space()='Post']")),
+        until.elementLocated(By.xpath(POST_BUTTON)),
         this.timeout,
       );
 
@@ -179,30 +203,30 @@ export class TikTokUploader {
 
       await postButton.click();
 
-      // Ищем реальную ссылку на опубликованное видео.
-      const videoLink = await driver.wait<TikTokUploadResult | null>(
+      // Ищем реальную ссылку на опубликованный пост (видео или фото).
+      const postLink = await driver.wait<TikTokUploadResult | null>(
         async () => {
-          const links = await driver.findElements(By.css('a[href*="/video/"]'));
+          const links = await driver.findElements(By.css('a[href*="/video/"], a[href*="/photo/"]'));
 
           for (const link of links) {
             const href = await link.getAttribute('href');
 
-            const externalId = href?.match(/\/video\/(\d+)/)?.[1];
+            const m = href?.match(/\/(video|photo)\/(\d+)/);
 
-            if (href && externalId) {
-              return { externalId, url: href };
+            if (href && m) {
+              return { externalId: m[1] === 'photo' ? `photo_${m[2]}` : m[2]!, url: href };
             }
           }
 
           return null;
         },
         60_000,
-        'TikTok did not provide a confirmed video URL',
+        'TikTok did not provide a confirmed post URL',
       );
 
-      if (!videoLink) throw new Error('TikTok did not provide a confirmed video URL');
+      if (!postLink) throw new Error('TikTok did not provide a confirmed post URL');
 
-      return videoLink;
+      return postLink;
     } catch (error) {
       throw new Error(
         `TikTok browser upload failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -210,6 +234,50 @@ export class TikTokUploader {
     } finally {
       await this.close();
     }
+  }
+
+  /**
+   * Включает «AI-generated content» (раздел «Ещё»/«Show more» на странице загрузки).
+   * Не нашли переключатель или он не включился — бросаем ошибку ДО нажатия Post:
+   * ИИ-контент без метки TikTok снимает.
+   */
+  private async enableAiLabel(): Promise<void> {
+    const driver = await this.getDriver();
+
+    const findLabel = async () => (await driver.findElements(By.xpath(AI_LABEL)))[0];
+
+    let label = await findLabel();
+
+    if (!label) {
+      for (const more of await driver.findElements(By.xpath(SHOW_MORE))) {
+        await more.click().catch(() => undefined);
+      }
+
+      label = await driver.wait(findLabel, 10_000).catch(() => undefined);
+    }
+
+    if (!label) throw new Error('AI-generated content toggle not found — post not published');
+
+    // Ближайший к подписи переключатель.
+    const toggle = await label.findElement(By.xpath(TOGGLE_NEAR_LABEL));
+
+    const isOn = async () =>
+      (await toggle.getAttribute('aria-checked')) === 'true' ||
+      (await toggle.getAttribute('checked')) !== null ||
+      (await toggle.isSelected().catch(() => false));
+
+    if (!(await isOn())) {
+      await toggle.click();
+
+      // Иногда TikTok показывает диалог подтверждения метки.
+      await driver.sleep(1000);
+
+      for (const btn of await driver.findElements(By.xpath(CONFIRM_DIALOG))) {
+        await btn.click().catch(() => undefined);
+      }
+    }
+
+    if (!(await isOn())) throw new Error('AI-generated content toggle did not turn on — post not published');
   }
 
   public async close(): Promise<void> {

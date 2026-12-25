@@ -125,6 +125,8 @@ export interface PublishInput {
   videoPath: string;
   /** Фото-пост (мем): публичные https-ссылки на JPEG; videoPath тогда не используется */
   imageUrls?: string[];
+  /** Те же картинки локальными файлами — для публикации через браузер */
+  imagePaths?: string[];
   title: string;
   description: string;
   hashtags: string[];

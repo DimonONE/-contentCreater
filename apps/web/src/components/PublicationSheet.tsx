@@ -81,18 +81,18 @@ function PublicationBody({ id, onClose }: { id: string; onClose: () => void }) {
   const error = (publishNow.error ?? viaBrowser.error ?? move.error ?? setStatus.error ?? cancel.error ?? saveTexts.error) as Error | null;
   const stats = pub.stats as Record<string, { views?: number; likes?: number; comments?: number; shares?: number }> | null;
 
-  const browserButton = pub.variant && (
+  const browserButton = (pub.variant || pub.meme) && (
     <>
       <ConfirmButton
         className="btn btn-ghost w-full"
-        confirmText="Ролик выйдет по-настоящему. Публикуем?"
+        confirmText={pub.meme ? 'Мем выйдет по-настоящему, с меткой «создано ИИ». Публикуем?' : 'Ролик выйдет по-настоящему. Публикуем?'}
         disabled={viaBrowser.isPending}
         onConfirm={() => viaBrowser.mutate()}
       >
-        🧪 Проверить публикацию через браузер
+        {pub.meme ? '🌐 Опубликовать через браузер' : '🧪 Проверить публикацию через браузер'}
       </ConfirmButton>
       <p className="-mt-1 text-xs text-slate-500">
-        Настоящая публикация через Chrome. Видимость из панели не применяется — ролик могут увидеть все.
+        Настоящая публикация через Chrome. Видимость из панели не применяется — {pub.meme ? 'пост' : 'ролик'} могут увидеть все.
       </p>
     </>
   );

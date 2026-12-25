@@ -168,6 +168,8 @@ export class TiktokPublisher implements Publisher {
   }
 
   async checkStatus(externalId: string, accessToken: string, accountHandle?: string | null): Promise<PublishStatus> {
+    // api_ — метка браузерного публикатора (TIKTOK_PUBLISHER=browser); после переключения на api тоже понимаем.
+    if (externalId.startsWith('api_')) externalId = externalId.slice(4);
     const res = await fetch(`${API}/post/publish/status/fetch/`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },

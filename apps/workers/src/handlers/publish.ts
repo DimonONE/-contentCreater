@@ -69,8 +69,8 @@ export async function handlePublish(ctx: WorkerContext): Promise<void> {
         'Не удалось расшифровать токен аккаунта (сменился ENCRYPTION_KEY?) — переподключите аккаунт',
       );
     }
-    const localFile = join(ctx.tmpDir, `cm-pub-${pub.id}.mp4`);
-    if (!pub.meme) await downloadFile(finalKey, localFile);
+    const localFile = join(ctx.tmpDir, pub.meme ? `cm-pub-${pub.id}.jpg` : `cm-pub-${pub.id}.mp4`);
+    await downloadFile(finalKey, localFile);
 
     // Ретрай после сорванной загрузки приходит уже в UPLOADING.
     if (pub.status !== PublicationStatus.UPLOADING) {
@@ -90,6 +90,7 @@ export async function handlePublish(ctx: WorkerContext): Promise<void> {
       accessToken,
       videoPath: localFile,
       imageUrls: pub.meme ? [memePublicUrl(pub.meme.id)] : undefined,
+      imagePaths: pub.meme ? [localFile] : undefined,
       title: pub.title,
       description: pub.description,
       hashtags: pub.hashtags,
