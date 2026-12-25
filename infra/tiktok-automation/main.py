@@ -5,23 +5,24 @@ import secrets
 import shutil
 import uuid
 from contextlib import asynccontextmanager
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Path, UploadFile
 from pydantic import BaseModel, Field, ValidationError
 
 from config import Config
 from service import Automation, JobError
+from pathlib import Path
 
 ID = r"^[A-Za-z0-9_-]{1,128}$"  # идут в имена файлов и папок
 AccountId = Annotated[str, Path(pattern=ID)]
 
-
 class PublishJob(BaseModel):
-    jobId: str = Field(pattern=ID)
-    accountId: str = Field(pattern=ID)
-    caption: str = Field(max_length=2200)
+    jobId: str
+    accountId: str
+    caption: str
     settings: dict | None = None
+    mediaType: Literal["video", "photo"] = "photo"
 
 
 def job_view(job: dict) -> dict:
@@ -83,25 +84,59 @@ def create_app(automation: Automation | None = None, token: str | None = None) -
         return job_view(service.authorize(account_id))
 
     @app.post("/publish", status_code=202)
-    def publish(job: Annotated[str, Form()], video: Annotated[UploadFile, File()]) -> dict:
-        try:
-            data = PublishJob.model_validate_json(job)
-        except ValidationError as e:
-            raise HTTPException(422, {"errorCode": "INVALID_JOB", "errorMessage": str(e)}) from e
-        # Повтор того же jobId — не новая публикация, а ответ о прежней.
+    def publish(
+        job: Annotated[str, Form()],
+        video: Annotated[UploadFile | None, File()] = None,
+        images: Annotated[list[UploadFile] | None, File()] = None,
+    ) -> dict:
+        data = PublishJob.model_validate_json(job)
+
         existing = service.store.get(data.jobId)
         if existing:
             return job_view(existing)
+
         require_uploader()
-        part = service.incoming / f"{uuid.uuid4()}.part"
-        try:
-            with part.open("wb") as f:
+
+        if data.mediaType == "video" and not video:
+            raise HTTPException(status_code=400, detail="Video file is required")
+
+        if data.mediaType == "photo" and not images:
+            raise HTTPException(status_code=400, detail="At least one image is required")
+
+        if data.mediaType == "video":
+            media_path = service.video_path(data.jobId)
+            media_path.parent.mkdir(parents=True, exist_ok=True)
+
+            with media_path.open("wb") as f:
                 shutil.copyfileobj(video.file, f, 1024 * 1024)
-            if service.store.create(data.jobId, "publish", data.accountId, {"caption": data.caption, "settings": data.settings}):
-                part.replace(service.video_path(data.jobId))
-                service.enqueue_publish(data.jobId, data.accountId)
-        finally:
-            part.unlink(missing_ok=True)
+
+        else:
+            media_path = service.photo_dir(data.jobId)
+            media_path.mkdir(parents=True, exist_ok=True)
+
+            for index, image in enumerate(images):
+                extension = Path(image.filename or "image.jpg").suffix or ".jpg"
+                target = media_path / f"{index}{extension}"
+
+                with target.open("wb") as f:
+                    shutil.copyfileobj(image.file, f, 1024 * 1024)
+
+        payload = {
+            "caption": data.caption,
+            "settings": data.settings,
+            "mediaType": data.mediaType,
+        }
+
+        created = service.store.create(
+            data.jobId,
+            "publish",
+            data.accountId,
+            payload,
+        )
+
+        if created:
+            service.enqueue_publish(data.jobId, data.accountId)
+
         return job_view(service.store.get(data.jobId))
 
     @app.get("/jobs/{job_id}")

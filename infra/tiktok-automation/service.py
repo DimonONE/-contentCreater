@@ -13,6 +13,8 @@ import re
 import threading
 import time
 import uuid
+import shutil
+
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -80,26 +82,83 @@ class Automation:
 
     def start(self) -> None:
         """Восстановление после перезапуска. Начатую загрузку повторно не запускаем никогда."""
+
         for acc in self.store.accounts():
             if acc["status"] in ("authorizing", "publishing"):
                 saved = self.cookies_file(acc["account_id"]).exists()
-                self.store.set_account(acc["account_id"], "authorized" if saved else "not_authorized")
+                self.store.set_account(
+                    acc["account_id"],
+                    "authorized" if saved else "not_authorized",
+                )
+
         keep = set()
+
         for job in self.store.unfinished():
             job_id = job["job_id"]
+
             if job["kind"] == "authorize":
-                self._fail(job, "INTERRUPTED", "Сервис перезапустился во время входа — начните вход заново")
-            elif job["upload_started"]:
-                self._unknown(job, "INTERRUPTED", "Сервис перезапустился во время публикации")
-            elif not self.video_path(job_id).exists():
-                self._fail(job, "VIDEO_LOST", "Файл видео не сохранился — отправьте публикацию ещё раз")
+                self._fail(
+                    job,
+                    "INTERRUPTED",
+                    "Сервис перезапустился во время входа — начните вход заново",
+                )
+                continue
+
+            if job["upload_started"]:
+                self._unknown(
+                    job,
+                    "INTERRUPTED",
+                    "Сервис перезапустился во время публикации",
+                )
+                continue
+
+            payload = job.get("payload") or {}
+            if isinstance(payload, str):
+                payload = json.loads(payload)
+
+            media_type = payload.get("mediaType", "video")
+
+            if media_type == "photo":
+                media_path = self.photo_dir(job_id)
+
+                if not media_path.is_dir() or not any(media_path.iterdir()):
+                    self._fail(
+                        job,
+                        "MEDIA_LOST",
+                        "Файлы изображений не сохранились — отправьте публикацию ещё раз",
+                    )
+                    continue
+
+                keep.add(media_path)
+
             else:
-                log.info("задание возвращено в очередь после перезапуска jobId=%s accountId=%s", job_id, job["account_id"])
-                keep.add(self.video_path(job_id))
-                self.enqueue_publish(job_id, job["account_id"])
+                media_path = self.video_path(job_id)
+
+                if not media_path.exists():
+                    self._fail(
+                        job,
+                        "VIDEO_LOST",
+                        "Файл видео не сохранился — отправьте публикацию ещё раз",
+                    )
+                    continue
+
+                keep.add(media_path)
+
+            log.info(
+                "задание возвращено в очередь после перезапуска jobId=%s accountId=%s",
+                job_id,
+                job["account_id"],
+            )
+
+            self.enqueue_publish(job_id, job["account_id"])
+
+        # Удаляем только файлы, не принадлежащие восстанавливаемым заданиям.
         for f in self.incoming.iterdir():
             if f not in keep:
-                f.unlink(missing_ok=True)
+                if f.is_dir():
+                    shutil.rmtree(f, ignore_errors=True)
+                else:
+                    f.unlink(missing_ok=True)
 
     def stop(self) -> None:
         self._stopping = True
@@ -117,6 +176,9 @@ class Automation:
 
     def video_path(self, job_id: str) -> Path:
         return self.incoming / f"{job_id}.mp4"
+
+    def photo_dir(self, job_id: str) -> Path:
+        return self.incoming / job_id
 
     def cookies_file(self, account_id: str) -> Path:
         return self.data_dir / "accounts" / account_id / "tiktok_cookies.json"
@@ -200,7 +262,13 @@ class Automation:
             return
         finally:
             if self.store.get(job_id)["status"] != "processing":
+                video = self.video_path(job_id)
                 video.unlink(missing_ok=True)
+
+                photo_dir = self.photo_dir(job_id)
+
+                if photo_dir.exists():
+                    shutil.rmtree(photo_dir, ignore_errors=True)
 
         # С этого момента Post мог быть нажат: без подтверждения — только «неизвестно», не повтор.
         self.store.update(job_id, upload_started=1)
@@ -216,7 +284,37 @@ class Automation:
         watchdog.start()
         account_error = None
         try:
-            result = session.uploader.upload_video(str(video), payload["caption"], **kwargs)
+            media_type = payload.get("mediaType", "video")
+
+            if media_type == "photo":
+                photo_dir = self.photo_dir(job_id)
+
+                images = sorted(
+                    path for path in photo_dir.iterdir()
+                    if path.is_file()
+                )
+
+                if not images:
+                    raise JobError("PHOTO_FILES_MISSING", "Файлы изображений не найдены")
+
+                result = session.uploader.upload_photo(
+                    [str(path) for path in images],
+                    payload["caption"],
+                    **kwargs,
+                )
+
+            else:
+                video = self.video_path(job_id)
+
+                if not video.exists():
+                    raise JobError("VIDEO_FILE_MISSING", "Видео не найдено")
+
+                result = session.uploader.upload_video(
+                    str(video),
+                    payload["caption"],
+                    **kwargs,
+                )
+
             done = parse_result(result)
             if done:
                 self.store.update(job_id, status="completed", **done)
@@ -232,7 +330,13 @@ class Automation:
             self._close_browser(session)  # следующее задание поднимет чистый браузер
         finally:
             watchdog.cancel()
+            video = self.video_path(job_id)
             video.unlink(missing_ok=True)
+
+            photo_dir = self.photo_dir(job_id)
+
+            if photo_dir.exists():
+                shutil.rmtree(photo_dir, ignore_errors=True)
             # Cookies на месте: сессию перепроверит следующее задание.
             self.store.set_account(account_id, "authorized", account_error)
 
