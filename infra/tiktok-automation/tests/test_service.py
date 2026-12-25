@@ -3,6 +3,7 @@ import json
 import sys
 import threading
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -126,7 +127,8 @@ def test_token_required(tmp_path):
             assert c.post("/accounts/acc/authorize", headers=h).status_code == 401
 
 
-def test_empty_uploader_does_not_break_service(tmp_path):
+def test_empty_uploader_does_not_break_service(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "tiktok_uploader", types.ModuleType("tiktok_uploader"))
     with client(tmp_path, None) as c:
         assert c.get("/health").json()["uploader"] is False
         r = publish(c)

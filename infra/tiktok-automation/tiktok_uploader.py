@@ -1,5 +1,6 @@
 import time
 import os
+import re
 import logging
 from selenium import webdriver
 from selenium.webdriver.common.by import By
@@ -11,6 +12,19 @@ import undetected_chromedriver as uc
 from config import Config
 
 class TikTokUploader:
+    UPLOAD_URL = "https://www.tiktok.com/upload"
+    CONTENT_URL = "https://www.tiktok.com/tiktokstudio/content"
+    PROCESSING_TIMEOUT = 300  # wait for the Post button to become active, seconds
+    CONFIRM_TIMEOUT = 180     # wait for the new video to appear in the list, seconds
+
+    # privacyLevel from the panel -> option text on the TikTok page (en, ru)
+    PRIVACY_TEXTS = {
+        'PUBLIC_TO_EVERYONE': ('Everyone', 'Все'),
+        'MUTUAL_FOLLOW_FRIENDS': ('Friends', 'Друзья'),
+        'FOLLOWER_OF_CREATOR': ('Followers', 'Подписчики'),
+        'SELF_ONLY': ('Only you', 'Only me', 'Только вы', 'Только я'),
+    }
+
     def __init__(self):
         self.driver = None
         self.wait = None
@@ -118,11 +132,16 @@ class TikTokUploader:
     def _is_logged_in(self) -> bool:
         """Check if user is logged in"""
         try:
-            # Look for upload button or profile elements
-            upload_elements = self.driver.find_elements(By.XPATH, "//a[@href='/upload']")
-            profile_elements = self.driver.find_elements(By.XPATH, "//div[@data-e2e='profile-icon']")
+            # The Upload link alone is also shown to guests, so the session cookie is required
+            has_session = any(c['name'] == 'sessionid' and c.get('value') for c in self.driver.get_cookies())
+            if not has_session:
+                return False
             
-            return len(upload_elements) > 0 or len(profile_elements) > 0
+            login_buttons = self.driver.find_elements(By.XPATH, "//*[@data-e2e='top-login-button' or @data-e2e='nav-login-button']")
+            upload_elements = self.driver.find_elements(By.XPATH, "//a[contains(@href, '/upload')]")
+            profile_elements = self.driver.find_elements(By.XPATH, "//*[@data-e2e='profile-icon']")
+            
+            return not login_buttons and (len(upload_elements) > 0 or len(profile_elements) > 0)
         except:
             return False
     
@@ -163,20 +182,99 @@ class TikTokUploader:
             logging.error(f"Error loading cookies: {e}")
         return False
     
-    def upload_video(self, video_path: str, caption: str) -> bool:
-        """Upload video to TikTok"""
+    def _enter_caption(self, element, caption: str) -> bool:
+        """Replace the editor text; insertText is used because send_keys rejects emoji"""
+        element.click()
+        element.send_keys(Keys.CONTROL, 'a')
+        element.send_keys(Keys.BACKSPACE)
+        self.driver.execute_cdp_cmd('Input.insertText', {'text': caption})
+        time.sleep(2)
+        
+        def letters(text):
+            return ''.join(ch for ch in text if ch.isalnum())
+        
+        return letters(element.text) == letters(caption)
+    
+    def _set_privacy(self, level: str) -> bool:
+        """Choose who can watch the video and check that the choice was applied"""
+        texts = self.PRIVACY_TEXTS.get(level)
+        if not texts:
+            return False
+        
+        box = self.wait.until(EC.element_to_be_clickable(
+            (By.XPATH, "//*[@data-e2e='video_visibility_container']//*[self::button or @role='combobox']")
+        ))
+        if box.text.strip() not in texts:
+            box.click()
+            match = " or ".join(f"normalize-space(.)='{t}'" for t in texts)
+            self.wait.until(EC.element_to_be_clickable((By.XPATH, f"//*[@role='option'][{match}]"))).click()
+            time.sleep(1)
+        return box.text.strip() in texts
+    
+    def _wait_post_button(self):
+        """Wait until the video is processed and the Post button is active"""
+        xpath = (
+            "//button[@data-e2e='post_video_button' or normalize-space(.)='Post'"
+            " or normalize-space(.)='Опубликовать']"
+        )
+        
+        def active(driver):
+            for button in driver.find_elements(By.XPATH, xpath):
+                disabled = 'true' in (button.get_attribute('aria-disabled'), button.get_attribute('data-disabled'))
+                if button.is_displayed() and button.is_enabled() and not disabled:
+                    return button
+            return False
+        
+        return WebDriverWait(self.driver, self.PROCESSING_TIMEOUT).until(active)
+    
+    def _find_new_video(self, started_at: float):
+        """Find the video created after started_at; None if TikTok has not confirmed it"""
+        deadline = time.time() + self.CONFIRM_TIMEOUT
+        while time.time() < deadline:
+            self.driver.get(self.CONTENT_URL)
+            time.sleep(5)
+            
+            found = {}
+            for link in self.driver.find_elements(By.XPATH, "//a[contains(@href, '/video/')]"):
+                url = (link.get_attribute('href') or '').split('?')[0]
+                match = re.search(r'/video/(\d+)$', url)
+                # The upper 32 bits of a TikTok video ID are its creation time
+                if match and (int(match.group(1)) >> 32) >= started_at - 60:
+                    found[match.group(1)] = url
+            
+            if len(found) == 1:
+                video_id, url = found.popitem()
+                return {'externalId': video_id, 'url': url}
+            if len(found) > 1:
+                logging.error("Several new videos found, cannot tell which one is ours")
+                return None
+            time.sleep(5)
+        return None
+    
+    def upload_video(self, video_path: str, caption: str, settings: dict = None):
+        """
+        Upload video to TikTok.
+        Returns {'externalId', 'url'} when confirmed, False if Post was not clicked,
+        None if Post was clicked but the new video was not found.
+        """
+        posted = False
         try:
             if not self.driver:
                 if not self._setup_driver():
                     return False
             
-            # Login if not already logged in
-            if not self._login_to_tiktok():
+            # The service has already checked the session, no login here
+            if settings and (settings.get('brandOrganic') or settings.get('brandedContent')):
+                logging.error("Ad disclosure is not supported by this uploader")
                 return False
             
             # Navigate to upload page
-            self.driver.get("https://www.tiktok.com/upload")
+            started_at = time.time()
+            self.driver.get(self.UPLOAD_URL)
             time.sleep(3)
+            if '/login' in self.driver.current_url:
+                logging.error("TikTok asks to log in")
+                return False
             
             # Upload video file
             try:
@@ -185,7 +283,7 @@ class TikTokUploader:
                 )
                 file_input.send_keys(os.path.abspath(video_path))
                 logging.info("Video file uploaded")
-                time.sleep(10)  # Wait for video to process
+                time.sleep(10)  # Wait for the editor to appear
             except TimeoutException:
                 logging.error("Could not find file input")
                 return False
@@ -193,42 +291,48 @@ class TikTokUploader:
             # Add caption
             try:
                 caption_textarea = self.wait.until(
-                    EC.presence_of_element_located((By.XPATH, "//div[@contenteditable='true']"))
+                    EC.element_to_be_clickable((By.XPATH, "//div[@contenteditable='true']"))
                 )
-                caption_textarea.clear()
-                caption_textarea.send_keys(caption)
+                if not self._enter_caption(caption_textarea, caption):
+                    logging.error("Caption was not entered correctly")
+                    return False
                 logging.info("Caption added")
-                time.sleep(2)
             except TimeoutException:
                 logging.error("Could not find caption textarea")
                 return False
             
+            # Set privacy; without settings the value on the TikTok page is kept
+            if settings:
+                try:
+                    if not self._set_privacy(settings.get('privacyLevel')):
+                        logging.error("Privacy was not applied")
+                        return False
+                    logging.info("Privacy set")
+                except TimeoutException:
+                    logging.error("Could not find privacy selector")
+                    return False
+                logging.warning("Comment, duet and stitch settings are not applied, TikTok defaults are used")
+            
             # Click post button
             try:
-                post_button = self.wait.until(
-                    EC.element_to_be_clickable((By.XPATH, "//button[contains(text(), 'Post')]"))
-                )
-                post_button.click()
-                logging.info("Post button clicked")
-                time.sleep(5)
+                post_button = self._wait_post_button()
             except TimeoutException:
-                logging.error("Could not find post button")
+                logging.error("Post button did not become active")
                 return False
+            posted = True  # the click may work even if it raises
+            post_button.click()
+            logging.info("Post button clicked")
+            time.sleep(5)
             
-            # Wait for upload to complete
-            try:
-                self.wait.until(
-                    EC.presence_of_element_located((By.XPATH, "//div[contains(text(), 'Your video is being uploaded')]"))
-                )
-                logging.info("Video upload initiated successfully")
-                return True
-            except TimeoutException:
-                # Upload might have completed immediately
-                logging.info("Video upload completed")
-                return True
+            # Only a new video in the list counts as success
+            result = self._find_new_video(started_at)
+            logging.info("Video confirmed" if result else "Video is not confirmed")
+            return result
                 
         except Exception as e:
             logging.error(f"Error uploading video: {e}")
+            if posted:
+                raise  # the service will report "unknown", not "failed"
             return False
     
     def close(self):
